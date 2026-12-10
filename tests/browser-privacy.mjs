@@ -72,7 +72,7 @@ for(const [browserType,opts] of [[chromium,{viewport:{width:1440,height:900}}],[
   await page.evaluate(()=>window.__postsTest.storageSet('sermonComposerDraft','alice private draft'));
   await page.evaluate(()=>{window.__oldWatch=window.__postsTest.startWatch();const {listeners}=window.__oldWatch;listeners.get('publicPostContent').cb({val:()=>({})});listeners.get('userPostContent/alice').cb({val:()=>({})});});
   await page.evaluate(()=>window.__postsTest.session('bob'));
-  check(await page.locator('.post').count()===0,'Previous feed removed immediately');
+  check(await page.locator('#feed .post[data-post-id]').count()===0,'Previous feed removed immediately');
   check(await page.locator('#titleInput').inputValue()==='','Private composer cleared');
   check(await page.evaluate(()=>window.__postsTest.storageGet('sermonComposerDraft'))===null,'Drafts scoped by account');
   await page.evaluate(({secret})=>{const w=window.__oldWatch;w.listeners.get('userPostContent/alice').cb({val:()=>({secret})});w.listeners.get('publicPostContent').cb({val:()=>({})});},{secret});
@@ -85,19 +85,22 @@ for(const [browserType,opts] of [[chromium,{viewport:{width:1440,height:900}}],[
   await page.evaluate(()=>window.__postsTest.session('alice','content_creator'));
   await page.evaluate(({publicPost,secret})=>window.__postsTest.setFeed({pub:publicPost,secret}),{publicPost,secret});
   check(await page.evaluate(()=>window.__postsTest.storageGet('sermonComposerDraft'))==='alice private draft','Correct account draft retained');
+  await page.evaluate(({secret})=>{const w=window.__oldWatch;w.listeners.get('userPostContent/alice').cb({val:()=>({stale:secret})});w.listeners.get('publicPostContent').cb({val:()=>({})});},{secret});
+  check(await page.locator('#feed .post[data-post-id="stale"]').count()===0,'Same-account re-login rejects prior session callback');
   await page.evaluate(({publicPost})=>window.__postsTest.setFeed({pub:publicPost}),{publicPost});
   check(await page.locator('.post[data-post-id="secret"]').count()===0,'Revoked feed record removed');
   await page.evaluate(()=>window.__postsTest.setDark(true));
   check(await page.locator('body').evaluate(e=>e.classList.contains('dark-mode')||document.documentElement.classList.contains('dark-mode'))||await page.locator('#darkModeToggle').getAttribute('aria-pressed')==='true','Dark mode works');
   await page.evaluate(()=>window.__postsTest.block());
-  check(await page.locator('.post').count()===0,'Blocked account loses rendered feed');
+  check(await page.locator('#feed .post[data-post-id]').count()===0,'Blocked account loses rendered feed');
   check((await page.evaluate(()=>window.__postsTest.getPaths())).length===0,'Blocked account has no private reads');
   check((await page.evaluate(()=>window.__postsTest.counters())).render===0,'Blocked account render cache cleared');
   await page.evaluate(()=>window.__postsTest.session(null));
-  check(await page.locator('.post').count()===0,'Logout clears feed');
+  check(await page.locator('#feed .post[data-post-id]').count()===0,'Logout clears feed');
   check(await page.locator('#authGate').isVisible(),'Guest auth gate restored');
   check(errors.length===0,'Browser runtime errors: '+errors.join(';'));
   check(!blockedExternal.some(h=>/firebase|cloudfunctions|cloudinary|thythet/i.test(h)),'No live service request');
+  check(localMissing.length===0,'Missing local assets: '+[...new Set(localMissing)].join(','));
   console.log(browserType.name(),opts.viewport.width,'passed; missing local assets:',[...new Set(localMissing)].join(',')||'none');
  }finally{await browser.close();}
 }
