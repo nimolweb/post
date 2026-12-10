@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node tests/phase-3.8.mjs && node tests/backend-core.cjs",
-    "test:rules": "firebase emulators:exec --config firebase.emulator.json --project demo-posts-pro --only database \"node tests/backend-rules.mjs\""
+    "test:rules": "firebase emulators:exec --config firebase.emulator.json --project demo-posts-pro --only database \"node tests/backend-rules.mjs\"",
+    "test:callable": "firebase emulators:exec --config firebase.emulator.json --project demo-posts-pro --only database,auth,functions \"node tests/backend-callable.mjs\""
   },
   "devDependencies": {
     "firebase": "^11.10.0",
