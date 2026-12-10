@@ -1,0 +1,179 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "sermonUsers": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$uid": {
+        ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') || ((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+        ".write": "((auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') && auth.uid == $uid && newData.exists() && newData.child('uid').val() == auth.uid && newData.child('email').val() == auth.token.email && newData.child('role').val() == 'admin' && newData.child('status').val() == 'approved' && newData.child('blocked').val() == false && (data.exists() ? newData.child('isPro').val() == data.child('isPro').val() : newData.child('isPro').val() == false)) || (((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid) && newData.exists() && newData.child('uid').val() == auth.uid && newData.child('email').val() == auth.token.email && ((!data.exists() && newData.child('role').val() == 'viewer' && newData.child('status').val() == 'viewer' && newData.child('blocked').val() == false && newData.child('isPro').val() == false && !newData.child('approvedAt').exists() && !newData.child('approvedBy').exists() && !newData.child('rejectedAt').exists() && !newData.child('rejectedBy').exists()) || (data.exists() && newData.child('role').val() == data.child('role').val() && newData.child('blocked').val() == data.child('blocked').val() && newData.child('isPro').val() == data.child('isPro').val() && newData.child('approvedAt').val() == data.child('approvedAt').val() && newData.child('approvedBy').val() == data.child('approvedBy').val() && newData.child('rejectedAt').val() == data.child('rejectedAt').val() && newData.child('rejectedBy').val() == data.child('rejectedBy').val() && (newData.child('status').val() == data.child('status').val() || (newData.child('status').val() == 'requested' && data.child('role').val() == 'viewer')))))",
+        ".validate": "newData.hasChildren(['uid','email','role','status','blocked','isPro']) && newData.child('uid').val() == $uid && newData.child('email').isString() && newData.child('role').isString() && newData.child('status').isString() && newData.child('blocked').isBoolean() && newData.child('isPro').isBoolean()"
+      }
+    },
+    "publicProfiles": {
+      ".read": "(auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true)",
+      ".write": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      "$uid": {
+        ".write": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+        ".validate": "newData.hasChildren(['uid','name','photo']) && newData.child('uid').val() == $uid",
+        "uid": {
+          ".validate": "newData.isString()"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length <= 160"
+        },
+        "photo": {
+          ".validate": "newData.isString() && newData.val().length <= 2048"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "sermonPosts": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      ".indexOn": [
+        "createdAt",
+        "authorUid",
+        "status",
+        "audience"
+      ],
+      "$postId": {
+        ".read": "$postId == '__appSettings' || (auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') || ((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && data.child('authorUid').val() == auth.uid)",
+        ".write": "$postId == '__appSettings' && (auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+        ".validate": "$postId == '__appSettings' || (newData.hasChildren(['authorUid','authorEmail','status','audience','createdAt','likes','shares','views']) && newData.child('authorUid').isString() && newData.child('authorEmail').isString() && newData.child('createdAt').isNumber() && (newData.child('status').val() == 'pending' || newData.child('status').val() == 'published' || newData.child('status').val() == 'rejected') && (newData.child('audience').val() == 'public' || newData.child('audience').val() == 'only_me' || newData.child('audience').val() == 'followers' || newData.child('audience').val() == 'following' || newData.child('audience').val() == 'followers_following' || newData.child('audience').val() == 'selected') && (newData.child('audience').val() != 'selected' || newData.child('audienceUidMap').exists()))",
+        "likes": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "shares": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "views": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "audienceUidMap": {
+          "$viewerUid": {
+            ".validate": "newData.val() == true"
+          }
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    },
+    "sermonPostLikes": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$postId": {
+        ".read": "(auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && root.child('sermonPosts').child($postId).child('authorUid').val() == auth.uid",
+        "$uid": {
+          ".read": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+          ".write": false,
+          ".validate": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') || (newData.hasChildren(['email','name','at']) && newData.child('email').val() == auth.token.email && newData.child('name').isString() && newData.child('at').isNumber())"
+        }
+      }
+    },
+    "sermonPostSeen": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$postId": {
+        ".read": "(auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && root.child('sermonPosts').child($postId).child('authorUid').val() == auth.uid",
+        "$uid": {
+          ".read": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+          ".write": false,
+          ".validate": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') || (newData.hasChildren(['uid','email','name','photo','at']) && newData.child('uid').val() == $uid && newData.child('email').val() == auth.token.email && newData.child('name').isString() && newData.child('photo').isString() && newData.child('at').isNumber())"
+        }
+      }
+    },
+    "sermonFollows": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$targetUid": {
+        "$followerUid": {
+          ".write": false,
+          ".validate": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') || (newData.hasChildren(['uid','name','photo','at']) && newData.child('uid').val() == auth.uid && newData.child('name').isString() && newData.child('photo').isString() && newData.child('at').isNumber())",
+          ".read": "(auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $followerUid"
+        },
+        ".read": "(auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $targetUid"
+      }
+    },
+    "sermonPresence": {
+      ".read": "(auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true)",
+      ".write": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      "$uid": {
+        ".write": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+        ".validate": "newData.hasChildren(['uid','online','name','photo','lastChanged']) && newData.child('uid').val() == $uid && newData.child('online').isBoolean() && newData.child('name').isString() && newData.child('photo').isString() && newData.child('lastChanged').isNumber()"
+      }
+    },
+    "sermonAudioStorageBases": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      "$uid": {
+        ".read": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+        ".write": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+        ".validate": "newData.child('ownerUid').val() == $uid && newData.child('ownerEmail').val() == auth.token.email && newData.child('updatedAt').isNumber()"
+      }
+    },
+    "sermonNotifications": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$uid": {
+        ".read": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)",
+        ".write": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid) && !newData.exists()",
+        "$notificationId": {
+          ".write": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid) && !newData.exists()",
+          "read": {
+            ".write": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid) && data.parent().exists() && newData.isBoolean()"
+          }
+        }
+      }
+    },
+    "sermonPostSaves": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false
+    },
+    "shareCounts": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false
+    },
+    "publicPostIndex": {
+      ".read": true,
+      ".write": false
+    },
+    "userPostIndex": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$uid": {
+        ".read": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)"
+      }
+    },
+    "publicPostContent": {
+      ".read": true,
+      ".write": false
+    },
+    "userPostContent": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$uid": {
+        ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com') || ((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)"
+      }
+    },
+    "userSocialState": {
+      ".read": "(auth != null && auth.token.email_verified == true && auth.token.email == 'thythetopen@gmail.com')",
+      ".write": false,
+      "$uid": {
+        ".read": "((auth != null && auth.token.email_verified == true && root.child('sermonUsers').child(auth.uid).child('blocked').val() != true) && auth.uid == $uid)"
+      }
+    },
+    "backendRate": {
+      ".read": false,
+      ".write": false
+    },
+    "postShareReceipts": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}
