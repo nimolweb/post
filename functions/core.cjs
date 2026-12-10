@@ -26,7 +26,7 @@ const fields=['authorUid','authorName','authorPhoto','images','hdImages','hdUplo
 function projection(p,owner=false){
  const out={};for(const k of fields)if(own(p,k))out[k]=p[k];
  if(!owner){const urls=(Array.isArray(p.audioUrls)?p.audioUrls:[]).filter((_,i)=>Array.isArray(p.audioPublic)?p.audioPublic[i]===true:p.audioPublic===true);out.audioUrls=urls;out.audioUrl=urls[0]||'';out.audioPublic=urls.map(()=>true);}
- if(owner&&p.audienceUsers)out.audienceUsers=p.audienceUsers;
+ if(owner)for(const k of ['authorEmail','audienceUsers','deletedAt','deletedBy','deletedByName','restoreRequested','restoreRequestedAt','restoreRequestedBy','restoreRequestedByName','restoredAt','restoredBy','restoreRejectedAt','restoreRejectedBy','approvedAt','approvedBy'])if(own(p,k))out[k]=p[k];
  return out;
 }
 function rebuild(root){
@@ -73,6 +73,7 @@ function note(root,to,id,a,type,pid,p,now){
 }
 function unnote(root,to,id){if(root.sermonNotifications?.[to])delete root.sermonNotifications[to][id];}
 function removePost(root,id){
+ for(const u of Object.values(obj(root.sermonUsers)))if(u?.savedPosts)delete u.savedPosts[id];
  delete root.sermonPosts[id];for(const k of ['sermonPostLikes','sermonPostSeen','postShareReceipts','sermonPostSaves'])if(root[k])delete root[k][id];
  for(const list of Object.values(obj(root.sermonNotifications)))for(const [nid,n] of Object.entries(obj(list)))if(n.postId===id)delete list[nid];
 }
@@ -108,16 +109,16 @@ function apply(state,auth,input,now=Date.now()){
   if(action==='like'&&typeof d.enabled!=='boolean')fail('invalid-argument','Like state required');
   if(action==='like'&&!d.enabled){delete records[a.uid];unnote(root,p.authorUid,'like_'+id+'_'+a.uid);}
   else if(!own(records,a.uid)){records[a.uid]={uid:a.uid,email:a.email,name:a.name,photo:a.photo,at:now};if(action!=='seen')note(root,p.authorUid,action+'_'+id+'_'+a.uid,a,action,id,p,now);}
- }else if(action==='trash'){mustOwner();p.deleted=true;p.deletedAt=now;p.deletedBy=a.uid;
- }else if(action==='requestRestore'){mustOwner();if(!p.deleted)fail('failed-precondition','Not deleted');p.restoreRequested=true;p.restoreRequestedAt=now;
- }else if(action==='restore'){mustAdmin();mustPost();delete p.deleted;delete p.restoreRequested;p.restoredAt=now;p.restoredBy=a.uid;
- }else if(action==='rejectRestore'){mustAdmin();mustPost();delete p.restoreRequested;p.restoreRejectedAt=now;p.restoreRejectedBy=a.uid;
+ }else if(action==='trash'){mustOwner();p.deleted=true;p.deletedAt=now;p.deletedBy=a.uid;p.deletedByName=a.name;
+ }else if(action==='requestRestore'){mustOwner();if(!p.deleted)fail('failed-precondition','Not deleted');p.restoreRequested=true;p.restoreRequestedAt=now;p.restoreRequestedBy=a.uid;p.restoreRequestedByName=a.name;
+ }else if(action==='restore'){mustAdmin();mustPost();for(const k of ['deleted','deletedAt','deletedBy','deletedByName','restoreRequested','restoreRequestedAt','restoreRequestedBy','restoreRequestedByName'])delete p[k];p.restoredAt=now;p.restoredBy=a.uid;
+ }else if(action==='rejectRestore'){mustAdmin();mustPost();for(const k of ['restoreRequested','restoreRequestedAt','restoreRequestedBy','restoreRequestedByName'])delete p[k];p.restoreRejectedAt=now;p.restoreRejectedBy=a.uid;
  }else if(action==='purge'){mustAdmin();mustPost();removePost(root,id);
  }else if(action==='moderate'){mustAdmin();mustPost();if(!['published','rejected','pending'].includes(d.status))fail('invalid-argument','Invalid status');const was=p.status;p.status=d.status;p.updatedAt=now;if(d.status==='published'){p.approvedAt=now;p.approvedBy=a.uid;if(was!=='published')for(const uid of Object.keys(obj(root.sermonFollows?.[p.authorUid])))if(visible(root,p,uid))note(root,uid,'post_'+id,{uid:p.authorUid,name:p.authorName,email:p.authorEmail,photo:p.authorPhoto},'new_post',id,p,now);}else{delete p.approvedAt;delete p.approvedBy;}
  }else if(action==='blockPost'){mustAdmin();mustPost();if(typeof d.blocked!=='boolean')fail('invalid-argument','Blocked state required');p.blockedByAdmin=d.blocked;
  }else if(action==='moderateUser'){
   mustAdmin();const uid=key(d.targetUid),u=root.sermonUsers?.[uid];if(!u||u.email===ADMIN)fail('permission-denied','Invalid target');
-  if(own(d,'blocked')){if(typeof d.blocked!=='boolean')fail('invalid-argument','Invalid blocked state');u.blocked=d.blocked;}
+  if(own(d,'blocked')){if(typeof d.blocked!=='boolean')fail('invalid-argument','Invalid blocked state');u.blocked=d.blocked;u.updatedAt=now;if(d.blocked){delete root.sermonPresence?.[uid];delete root.publicProfiles?.[uid];}else{(root.publicProfiles??={})[uid]={uid,name:text(u.name,160),photo:text(u.photo,2048)};}}
   if(own(d,'isPro')){if(typeof d.isPro!=='boolean')fail('invalid-argument','Invalid Pro state');u.isPro=d.isPro;}
   if(own(d,'role')){if(!['viewer','content_creator','subscriber'].includes(d.role)||!['viewer','approved','rejected','requested'].includes(d.status))fail('invalid-argument','Invalid role');u.role=d.role;u.status=d.status;}
   }else if(action==='deleteUser'){
@@ -126,7 +127,10 @@ function apply(state,auth,input,now=Date.now()){
   for(const path of ['sermonPostLikes','sermonPostSeen','postShareReceipts','sermonFollows'])for(const records of Object.values(obj(root[path])))if(records)delete records[uid];
   for(const path of ['sermonUsers','publicProfiles','sermonPresence','sermonAudioStorageBases','sermonFollows','sermonNotifications','backendRate'])if(root[path])delete root[path][uid];
   for(const records of Object.values(obj(root.sermonNotifications)))for(const [nid,n] of Object.entries(obj(records)))if(n.actorUid===uid)delete records[nid];
- }else if(action==='sync'){mustAdmin();}
+  for(const user of Object.values(obj(root.sermonUsers)))if(user?.favoriteUsers)delete user.favoriteUsers[uid];
+  for(const post of Object.values(posts))if(post?.audienceUidMap?.[uid]){delete post.audienceUidMap[uid];post.audienceUsers=(post.audienceUsers||[]).filter(id=>id!==uid);}
+ }else if(action==='syncSelf'){ /* Refresh projections for a newly registered, verified account. */ }
+ else if(action==='sync'){mustAdmin();}
  else fail('invalid-argument','Unknown operation');
  rebuild(root);return root;
 }
