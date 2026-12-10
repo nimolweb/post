@@ -13,11 +13,11 @@ for(const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)){
 }
 const source=html.slice(html.indexOf('    function protectedFeedPaths('),html.indexOf('    function limitedPostsQuery('));
 const harness=new Function('isVerifiedAdmin','initialUser','blocked','data',`
-let currentUser=initialUser;const isBlockedUser=()=>blocked;const db={};
+let currentUser=initialUser;let accountViewGeneration=0;const isBlockedUser=()=>blocked;const db={};
 const reads=[];const listeners=new Map();
 const fb={dbRef:(_,p)=>p,get:async p=>{reads.push(p);return {val:()=>data[p]}},onValue:(p,cb)=>{listeners.set(p,cb);return ()=>listeners.delete(p)}};
 ${source}
-return {readProtectedFeed,watchProtectedFeed,reads,listeners,setUser:u=>currentUser=u};
+return {readProtectedFeed,watchProtectedFeed,reads,listeners,setUser:u=>{accountViewGeneration++;currentUser=u;}};
 `);
 const admin='thythetopen@gmail.com';
 const verify=u=>!!u&&u.emailVerified===true&&u.email===admin;
