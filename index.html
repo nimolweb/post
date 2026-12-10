@@ -5838,7 +5838,7 @@
       currentFollowing={}; currentFollowers={}; allFollows={}; followerCounts={}; onlineUsers={}; userNotifications={};
       savedPostIds=new Set(); favoriteUserIds=new Set(); userLikedPostIds=new Set(); postLikeUsers=null;
       adminPendingUsers=[]; adminPendingPosts=[]; adminRestoreRequests=[]; adminNoticeCount=0;
-      audioStorageBases=[]; detectedAudioUrl="";
+      audioStorageBases=[]; detectedAudioUrl=""; audioUploadBusy=false;
       firebaseHasOlderPosts=false; firebaseOlderCursor=null; firebaseFullFeedLoaded=false; firebasePaginationStarted=false;
       storageAccountUid=nextUser?.uid||"guest";
       currentUser=nextUser; currentProfile=null;
@@ -8598,13 +8598,16 @@
       return url.href;
     }
 
-    function cloudinaryStorageList(){
+    function cloudinaryStorageRows(){
       const storages = Array.isArray(currentProfile?.cloudinaryStorages)
         ? currentProfile.cloudinaryStorages
         : [];
       const legacy = currentProfile?.cloudinary;
-      const source = storages.length ? storages : (legacy?.cloudName || legacy?.uploadPreset ? [legacy] : []);
-      return source.flatMap(item=>{try{return [normalizeCloudinaryStorage(item)];}catch{return [];}});
+      return Array.isArray(currentProfile?.cloudinaryStorages) ? storages : (legacy?.cloudName || legacy?.uploadPreset ? [legacy] : []);
+    }
+
+    function cloudinaryStorageList(){
+      return cloudinaryStorageRows().flatMap(item=>{try{return [normalizeCloudinaryStorage(item)];}catch{return [];}});
     }
 
     function renderCloudinaryStorageSelect(){
@@ -8846,7 +8849,7 @@
     function renderCloudinarySettings(){
       const target = document.getElementById('cloudinaryStorageRows');
       if(!target) return;
-      const storages = cloudinaryStorageList();
+      const storages = cloudinaryStorageRows();
       const rows = storages.length ? storages : [{cloudName:"", uploadPreset:"", folder:"grace-media"}];
       target.innerHTML = rows.map((storage, index) => `
         <div class="cloudinary-storage-card ${storage.cloudName || storage.uploadPreset ? "" : "open"}" data-cloudinary-storage-index="${index}">
@@ -9040,6 +9043,7 @@
       const uid=currentUser.uid, generation=accountViewGeneration;
       try{
         const payload=readCloudinaryStorageRows().filter(item=>item.cloudName||item.uploadPreset).map(normalizeCloudinaryStorage);
+        if(payload.length>20)throw new Error('Maximum 20 storage accounts.');
         setCloudinarySettingsStatus("Saving...");
         await fb.update(fb.dbRef(db, `sermonUsers/${uid}`), {
           cloudinary:null,
@@ -11234,7 +11238,7 @@
       }finally{
         button?.classList.remove("uploading");
         if(button) button.disabled = false;
-        if(audioQualitySelect) audioQualitySelect.disabled = false;
+        if(audioQualitySelect && generation===accountViewGeneration) audioQualitySelect.disabled = false;
       }
     }
 
@@ -11244,8 +11248,10 @@
         if((files || []).length) setComposerStatusMessage("Please choose image files.", "error");
         return;
       }
+      const generation=accountViewGeneration;
       let nextIndex = startIndex;
       for(let i = 0; i < valid.length; i++){
+        if(generation!==accountViewGeneration||isBlockedUser())break;
         const file = valid[i];
         syncImageLinkValues();
         let index = nextIndex;
@@ -11284,9 +11290,11 @@
         return;
       }
       audioUploadBusy = true;
+      const generation=accountViewGeneration;
       let nextIndex = startIndex;
       try{
       for(let i = 0; i < valid.length; i++){
+        if(generation!==accountViewGeneration||isBlockedUser())break;
         const file = valid[i];
         syncAudioLinkValues();
         let index = nextIndex;
@@ -11310,7 +11318,7 @@
         nextIndex = null;
       }
       }finally{
-        audioUploadBusy = false;
+        if(generation===accountViewGeneration)audioUploadBusy = false;
       }
     }
 
@@ -11930,6 +11938,7 @@
     document.getElementById('saveCloudinarySettingsBtn')?.addEventListener('click', saveCloudinarySettings);
     document.getElementById('addCloudinaryStorageBtn')?.addEventListener('click', () => {
       const rows = readCloudinaryStorageRows();
+      if(rows.length>=20){setCloudinarySettingsStatus('Maximum 20 storage accounts.','error');return;}
       rows.push({cloudName:"", uploadPreset:"", folder:"grace-media"});
       currentProfile = {...(currentProfile || {}), cloudinaryStorages:rows};
       renderCloudinarySettings();
