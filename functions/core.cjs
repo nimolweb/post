@@ -51,6 +51,8 @@ function rebuild(root){
   }
  }
  root.publicPostContent=pub;root.publicPostIndex=pi;root.userPostContent=users;root.userPostIndex=ui;root.userSocialState=social;
+ // Remove notifications when their linked post is no longer visible to the recipient.
+ for(const [uid,list] of Object.entries(obj(root.sermonNotifications)))for(const [nid,n] of Object.entries(obj(list)))if(n.postId&&!visible(root,root.sermonPosts?.[n.postId],uid))delete list[nid];
  root.shareCounts=Object.fromEntries(posts.map(([id,p])=>[id,p.shares]));
 }
 function safeUrl(x){if(typeof x!=='string'||x.length>2048)fail('invalid-argument','Invalid media URL');let u;try{u=new URL(x);}catch{fail('invalid-argument','Invalid media URL');}if(u.protocol!=='https:'||u.username||u.password||/(^|\.)thythet\.com$/i.test(u.hostname)||u.href.includes('thythet-podcast'))fail('invalid-argument','Independent HTTPS media required');return u.href;}
@@ -94,7 +96,7 @@ function apply(state,auth,input,now=Date.now()){
   const limit=a.admin||a.profile.isPro===true?30:5;if(clean.images.length>limit)fail('invalid-argument','Image limit exceeded');
   const status=a.admin||a.profile.isPro===true?'published':'pending';
   posts[id]={...(p||{}),...clean,authorUid:p?.authorUid||a.uid,authorEmail:p?.authorEmail||a.email,authorName:p?.authorName||a.name,authorPhoto:p?.authorPhoto||a.photo,createdAt:p?.createdAt||now,updatedAt:now,status,shareToken:p?.shareToken||id};
-  if(status==='published'&&p?.status!=='published')for(const follower of Object.keys(obj(root.sermonFollows?.[posts[id].authorUid])))if(visible(root,posts[id],follower))note(root,follower,'post_'+id,a,'post',id,posts[id],now);
+  if(status==='published'&&p?.status!=='published')for(const follower of Object.keys(obj(root.sermonFollows?.[posts[id].authorUid])))if(visible(root,posts[id],follower))note(root,follower,'post_'+id,a,'new_post',id,posts[id],now);
  }else if(action==='follow'){
   const target=key(d.targetUid);if(target===a.uid||!root.sermonUsers?.[target]||root.sermonUsers[target].blocked===true||typeof d.enabled!=='boolean')fail('invalid-argument','Invalid follow target');
   const edges=((root.sermonFollows??={})[target]??={});
@@ -111,13 +113,19 @@ function apply(state,auth,input,now=Date.now()){
  }else if(action==='restore'){mustAdmin();mustPost();delete p.deleted;delete p.restoreRequested;p.restoredAt=now;p.restoredBy=a.uid;
  }else if(action==='rejectRestore'){mustAdmin();mustPost();delete p.restoreRequested;p.restoreRejectedAt=now;p.restoreRejectedBy=a.uid;
  }else if(action==='purge'){mustAdmin();mustPost();removePost(root,id);
- }else if(action==='moderate'){mustAdmin();mustPost();if(!['published','rejected','pending'].includes(d.status))fail('invalid-argument','Invalid status');p.status=d.status;p.approvedAt=now;p.approvedBy=a.uid;
+ }else if(action==='moderate'){mustAdmin();mustPost();if(!['published','rejected','pending'].includes(d.status))fail('invalid-argument','Invalid status');const was=p.status;p.status=d.status;p.updatedAt=now;if(d.status==='published'){p.approvedAt=now;p.approvedBy=a.uid;if(was!=='published')for(const uid of Object.keys(obj(root.sermonFollows?.[p.authorUid])))if(visible(root,p,uid))note(root,uid,'post_'+id,{uid:p.authorUid,name:p.authorName,email:p.authorEmail,photo:p.authorPhoto},'new_post',id,p,now);}else{delete p.approvedAt;delete p.approvedBy;}
  }else if(action==='blockPost'){mustAdmin();mustPost();if(typeof d.blocked!=='boolean')fail('invalid-argument','Blocked state required');p.blockedByAdmin=d.blocked;
  }else if(action==='moderateUser'){
   mustAdmin();const uid=key(d.targetUid),u=root.sermonUsers?.[uid];if(!u||u.email===ADMIN)fail('permission-denied','Invalid target');
   if(own(d,'blocked')){if(typeof d.blocked!=='boolean')fail('invalid-argument','Invalid blocked state');u.blocked=d.blocked;}
   if(own(d,'isPro')){if(typeof d.isPro!=='boolean')fail('invalid-argument','Invalid Pro state');u.isPro=d.isPro;}
-  if(own(d,'role')){if(!['viewer','content_creator','subscriber'].includes(d.role)||!['viewer','approved','rejected'].includes(d.status))fail('invalid-argument','Invalid role');u.role=d.role;u.status=d.status;}
+  if(own(d,'role')){if(!['viewer','content_creator','subscriber'].includes(d.role)||!['viewer','approved','rejected','requested'].includes(d.status))fail('invalid-argument','Invalid role');u.role=d.role;u.status=d.status;}
+  }else if(action==='deleteUser'){
+  mustAdmin();const uid=key(d.targetUid),u=root.sermonUsers?.[uid];if(!u||u.email===ADMIN)fail('permission-denied','Invalid target');
+  for(const [pid,post] of Object.entries(posts))if(post?.authorUid===uid)removePost(root,pid);
+  for(const path of ['sermonPostLikes','sermonPostSeen','postShareReceipts','sermonFollows'])for(const records of Object.values(obj(root[path])))if(records)delete records[uid];
+  for(const path of ['sermonUsers','publicProfiles','sermonPresence','sermonAudioStorageBases','sermonFollows','sermonNotifications','backendRate'])if(root[path])delete root[path][uid];
+  for(const records of Object.values(obj(root.sermonNotifications)))for(const [nid,n] of Object.entries(obj(records)))if(n.actorUid===uid)delete records[nid];
  }else if(action==='sync'){mustAdmin();}
  else fail('invalid-argument','Unknown operation');
  rebuild(root);return root;
