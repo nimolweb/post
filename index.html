@@ -5663,19 +5663,20 @@
          /sermon-posts/audio
     */
 
-    const USE_FIREBASE = false; // Keep disabled until independent services and security rules are verified.
+    const USE_FIREBASE = false; // Release gate: trusted feed projections, counters and notification writer plus emulator verification required.
 
-    const firebaseConfig = {
-      apiKey: "",
-      authDomain: "",
-      databaseURL: "",
-      projectId: "",
-      storageBucket: "",
-      messagingSenderId: "",
-      appId: ""
-    };
+    const firebaseConfig = Object.freeze({
+      "apiKey": "AIzaSyB0tjACgOLAuDUeutq8saD3XxnYZToMsYk",
+      "authDomain": "posts-pro.firebaseapp.com",
+      "databaseURL": "https://posts-pro-default-rtdb.asia-southeast1.firebasedatabase.app",
+      "projectId": "posts-pro",
+      "storageBucket": "posts-pro.firebasestorage.app",
+      "messagingSenderId": "444819994597",
+      "appId": "1:444819994597:web:d261940199a871d644610c"
+    });
 
-    const ADMIN_EMAIL = ""; // Configure authorization with verified backend claims before enabling.
+    const ADMIN_EMAIL = "thythetopen@gmail.com"; // UI only; database rules enforce verified administrator identity.
+    const isVerifiedAdmin = user => !!user && user.emailVerified === true && user.email === ADMIN_EMAIL;
     // Keep this app's browser storage separate even on shared hosting origins.
     const postStorage = storage => ({
       getItem: key => storage.getItem("nimolweb-post:" + key),
@@ -8491,7 +8492,7 @@
         applyOnlineUsersSnapshot(snap.val() || {});
       }, error => console.warn("Could not watch online users:", error));
 
-      userDirectoryUnsubscribe = fb.onValue(fb.dbRef(db, 'sermonUsers'), snap => {
+      userDirectoryUnsubscribe = fb.onValue(fb.dbRef(db, isAdmin() ? 'sermonUsers' : 'publicProfiles'), snap => {
         userDirectory = snap.val() || {};
         renderFeedSearchResults(document.querySelector('[data-feed-search-input]')?.value || "");
       }, error => console.warn("Could not watch user directory:", error));
@@ -8584,7 +8585,7 @@
     }
 
     function isAdmin(){
-      return currentUser && !!ADMIN_EMAIL && currentUser.email === ADMIN_EMAIL;
+      return isVerifiedAdmin(currentUser);
     }
 
     function canUpload(){
@@ -9570,6 +9571,7 @@
 
     async function ensureUserProfile(user){
       if(!USE_FIREBASE || !user) return;
+      if(user.emailVerified !== true) throw new Error("Verified Google email required.");
       const userRef = fb.dbRef(db, `sermonUsers/${user.uid}`);
       let existing = {};
       let verifiedProfile = false;
@@ -9584,7 +9586,7 @@
       }catch(error){
         console.warn("Profile unavailable; using restricted session until sync:", error);
       }
-      const admin = !!ADMIN_EMAIL && user.email === ADMIN_EMAIL;
+      const admin = isVerifiedAdmin(user);
       const profile = {
         uid:user.uid,
         email:user.email || "",
@@ -9600,9 +9602,14 @@
         updatedAt:Date.now(),
         createdAt:existing.createdAt || Date.now()
       };
-      if(verifiedProfile){
-        // Profile writes should not hold the initial feed screen open.
-        fb.update(userRef, profile).catch(error => console.warn("Profile update deferred:", error));
+      if(!verifiedProfile) throw new Error("Profile could not be verified; access is not enabled.");
+      if(!profile.blocked){
+        const identity = {uid:user.uid, email:user.email, name:profile.name, photo:profile.photo, updatedAt:Date.now()};
+        // Do not overwrite protected role, approval, Pro or moderation fields of an existing account.
+        await fb.update(userRef, Object.keys(existing).length ? identity : profile);
+        await fb.set(fb.dbRef(db, "publicProfiles/" + user.uid), {
+          uid:user.uid, name:String(profile.name).slice(0,160), photo:String(profile.photo).slice(0,2048)
+        });
       }
       currentProfile = {...profile, forceLogoutAt:Number(existing.forceLogoutAt || 0), sessionStartedAt:Date.now()};
       renderAuthGate();
