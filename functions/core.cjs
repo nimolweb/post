@@ -15,7 +15,7 @@ function actor(root,a){
 }
 function visible(root,p,uid){
  if(!p||p.deleted===true||p.blockedByAdmin===true||root.sermonUsers?.[p.authorUid]?.blocked===true)return false;
- if(uid===p.authorUid)return true;
+ if(uid&&uid===p.authorUid)return true;
  if(p.status!=='published')return false;
  if(p.audience==='public')return true;
  if(!uid||!root.sermonUsers?.[uid]||root.sermonUsers[uid].blocked===true)return false;
@@ -25,7 +25,7 @@ function visible(root,p,uid){
 const fields=['authorUid','authorName','authorPhoto','images','hdImages','hdUpload','audioUrl','audioUrls','audioPublic','title','caption','audience','likes','views','shares','createdAt','updatedAt','status','shareToken'];
 function projection(p,owner=false){
  const out={};for(const k of fields)if(own(p,k))out[k]=p[k];
- if(!owner&&p.audioPublic===false){delete out.audioUrl;delete out.audioUrls;}
+ if(!owner){const urls=(Array.isArray(p.audioUrls)?p.audioUrls:[]).filter((_,i)=>Array.isArray(p.audioPublic)?p.audioPublic[i]===true:p.audioPublic===true);out.audioUrls=urls;out.audioUrl=urls[0]||'';out.audioPublic=urls.map(()=>true);}
  if(owner&&p.audienceUsers)out.audienceUsers=p.audienceUsers;
  return out;
 }
@@ -50,21 +50,21 @@ function rebuild(root){
    else if(p.audience!=='public'&&visible(root,p,uid)){(users[uid]??={})[id]=projection(p);(ui[uid]??={})[id]=true;}
   }
  }
- root.publicPostContent=pub;root.publicPostIndex=pi;root.userPostContent=users;root.userPostIndex=ui;root.userSocialState=social;
+ root.publicPostContent=pub;root.publicPostIndex=pi;root.userPostContent=users;root.userPostIndex=ui;root.userSocialState=social;root.publicFollowerCounts=Object.fromEntries(Object.entries(social).map(([uid,v])=>[uid,Object.keys(v.followers).length]));
  // Remove notifications when their linked post is no longer visible to the recipient.
  for(const [uid,list] of Object.entries(obj(root.sermonNotifications)))for(const [nid,n] of Object.entries(obj(list)))if(n.postId&&!visible(root,root.sermonPosts?.[n.postId],uid))delete list[nid];
  root.shareCounts=Object.fromEntries(posts.map(([id,p])=>[id,p.shares]));
 }
 function safeUrl(x){if(typeof x!=='string'||x.length>2048)fail('invalid-argument','Invalid media URL');let u;try{u=new URL(x);}catch{fail('invalid-argument','Invalid media URL');}if(u.protocol!=='https:'||u.username||u.password||/(^|\.)thythet\.com$/i.test(u.hostname)||u.href.includes('thythet-podcast'))fail('invalid-argument','Independent HTTPS media required');return u.href;}
-function cleanPost(input){
+function cleanPost(input,root){
  const x=obj(input),aud=x.audience;
  if(!['public','only_me','followers','following','followers_following','selected'].includes(aud))fail('invalid-argument','Invalid audience');
  const array=(v,n)=>{if(!Array.isArray(v)||v.length>n)fail('invalid-argument','Invalid media list');return v.map(safeUrl);};
  const images=array(x.images,30);if(!images.length)fail('invalid-argument','Image required');
  const audioUrls=array(x.audioUrls||[],10);
- const audienceUsers=aud==='selected'?[...new Set((Array.isArray(x.audienceUsers)?x.audienceUsers:[]).map(key))]:[];
+ const audienceUsers=aud==='selected'?[...new Set((Array.isArray(x.audienceUsers)?x.audienceUsers:[]).map(v=>{if(typeof v!=='string')fail('invalid-argument','Invalid selected viewer');const uid=v.includes('@')?Object.keys(obj(root.sermonUsers)).find(k=>root.sermonUsers[k].email?.toLowerCase()===v.toLowerCase()):v;return key(uid);}))]:[];
  if(audienceUsers.length>100||(aud==='selected'&&!audienceUsers.length))fail('invalid-argument','Invalid selected audience');
- const out={images,hdImages:Array.isArray(x.hdImages)?x.hdImages.slice(0,30).map(v=>v?safeUrl(v):''):[],hdUpload:x.hdUpload===true,audioUrls,audioUrl:audioUrls[0]||'',audioPublic:x.audioPublic!==false,title:text(x.title,300),caption:text(x.caption,10000),audience:aud,audienceUsers,audienceUidMap:Object.fromEntries(audienceUsers.map(u=>[u,true]))};
+ const out={images,hdImages:Array.isArray(x.hdImages)?x.hdImages.slice(0,images.length).map(Boolean):[],hdUpload:x.hdUpload===true,audioUrls,audioUrl:audioUrls[0]||'',audioPublic:audioUrls.map((_,i)=>Array.isArray(x.audioPublic)?x.audioPublic[i]===true:x.audioPublic===true),title:text(x.title,300),caption:text(x.caption,10000),audience:aud,audienceUsers,audienceUidMap:Object.fromEntries(audienceUsers.map(u=>[u,true]))};
  return out;
 }
 function note(root,to,id,a,type,pid,p,now){
@@ -92,7 +92,7 @@ function apply(state,auth,input,now=Date.now()){
   if(p)mustOwner();
   if(!a.admin&&!(a.profile.status==='approved'&&(['content_creator','subscriber'].includes(a.profile.role)||a.profile.isPro===true)))fail('permission-denied','Creator approval required');
   if(p?.deleted||p?.blockedByAdmin&&!a.admin)fail('permission-denied','Post unavailable');
-  const clean=cleanPost(d.post);
+  const clean=cleanPost(d.post,root);
   const limit=a.admin||a.profile.isPro===true?30:5;if(clean.images.length>limit)fail('invalid-argument','Image limit exceeded');
   const status=a.admin||a.profile.isPro===true?'published':'pending';
   posts[id]={...(p||{}),...clean,authorUid:p?.authorUid||a.uid,authorEmail:p?.authorEmail||a.email,authorName:p?.authorName||a.name,authorPhoto:p?.authorPhoto||a.photo,createdAt:p?.createdAt||now,updatedAt:now,status,shareToken:p?.shareToken||id};
