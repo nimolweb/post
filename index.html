@@ -5678,10 +5678,15 @@
     const ADMIN_EMAIL = "thythetopen@gmail.com"; // UI only; database rules enforce verified administrator identity.
     const isVerifiedAdmin = user => !!user && user.emailVerified === true && user.email === ADMIN_EMAIL;
     // Keep this app's browser storage separate even on shared hosting origins.
+    let storageAccountUid = "guest";
+    function postStorageKey(key){
+      const privateKey = ["sermonComposerDraft","sermonSavedPosts","sermonFavoriteUsers"].includes(key) || /^(sermonShareClicked:|sermonPostViewed:)/.test(key);
+      return "nimolweb-post:" + (privateKey ? "account:"+storageAccountUid+":" : "") + key;
+    }
     const postStorage = storage => ({
-      getItem: key => storage.getItem("nimolweb-post:" + key),
-      setItem: (key, value) => storage.setItem("nimolweb-post:" + key, value),
-      removeItem: key => storage.removeItem("nimolweb-post:" + key)
+      getItem: key => storage.getItem(postStorageKey(key)),
+      setItem: (key, value) => storage.setItem(postStorageKey(key), value),
+      removeItem: key => storage.removeItem(postStorageKey(key))
     });
     const postLocalStorage = postStorage(window.localStorage);
     const postSessionStorage = postStorage(window.sessionStorage);
@@ -5827,7 +5832,7 @@
 
     function releaseAuthPreload(message=""){
       if(!authGate) return;
-      if(currentUser){
+      if(currentUser && currentProfile && !isBlockedUser()){
         document.body.classList.remove('auth-locked');
         document.body.classList.remove('blocked-user');
         authGate.classList.add('hidden');
@@ -5925,6 +5930,13 @@
             notificationUnsubscribe();
             notificationUnsubscribe = null;
           }
+          closeComposer(false);
+          closeProfileBoard(); closeUserProfile(); closeSeenBoard(); closeNotificationBoard();
+          feed.innerHTML = '';
+          firebasePosts=[]; searchPostsCache=null; searchPostsCacheLoading=null; postSeenUsers={}; postShareCounts={}; userDirectory={};
+          currentFollowing={}; currentFollowers={}; allFollows={}; followerCounts={}; onlineUsers={}; userNotifications={};
+          savedPostIds=new Set(); favoriteUserIds=new Set();
+          storageAccountUid=user?.uid||'guest';
           currentUser = user;
           currentProfile = null;
           userLikedPostIds = new Set();
@@ -5932,11 +5944,10 @@
           authGate.classList.toggle('logged-in-preload', !!user);
           if(user){
             hasConnectedToFirebaseBefore = false;
-            // A valid Firebase session is enough to show the application
-            // shell; remote profile/post queries must not lock the screen.
-            document.body.classList.remove('auth-locked');
-            authGate.classList.add('hidden');
-            authGate.classList.remove('checking', 'logged-in-preload');
+            // Never expose an earlier account's feed during profile verification.
+            document.body.classList.add('auth-locked');
+            authGate.classList.remove('hidden');
+            authGate.classList.add('checking');
             if(!feed.querySelector('.post[data-post-id]')){
               feed.innerHTML = '<div class="empty" data-feed-initial-status>Connecting to your posts...</div>';
             }
@@ -6023,8 +6034,10 @@
         }catch(error){
           console.error("App startup failed:", error);
           if(user){
-            releaseAuthPreload();
-            showFeedStartupError("Could not finish connecting to your account.");
+            if(runId!==authStateRunId)return;
+            currentProfile=null; firebasePosts=[]; searchPostsCache=null; feed.innerHTML='';
+            document.body.classList.add('auth-locked'); authGate.classList.remove('hidden','checking','logged-in-preload');
+            const copy=document.getElementById('authCopy');if(copy)copy.textContent='Could not verify your account. Please retry.';
           }else{
             renderAuthGate();
           }
@@ -7235,22 +7248,9 @@
     }
 
     async function ensureSearchPostsLoaded(){
-      if(!USE_FIREBASE) return firebasePosts;
-      if(searchPostsCache) return searchPostsCache;
-      if(searchPostsCacheLoading) return searchPostsCacheLoading;
-      searchPostsCacheLoading = readProtectedFeed()
-        .then(value => {
-          searchPostsCache = postListFromSnapshotValue(value);
-          return searchPostsCache;
-        })
-        .catch(error => {
-          console.warn("Could not load full post list for search; using loaded posts only.", error);
-          return firebasePosts;
-        })
-        .finally(() => {
-          searchPostsCacheLoading = null;
-        });
-      return searchPostsCacheLoading;
+      // The protected feed is already complete. Avoid a second stale cache of revoked content.
+      searchPostsCache=null;
+      return firebasePosts;
     }
 
     function normalizeSearchText(value){
@@ -8264,6 +8264,7 @@
     }
 
     function applyPostsSnapshot(value, fullFeed=false){
+      searchPostsCache=null;
       const previousVisiblePosts = visiblePosts();
       if(value && Object.prototype.hasOwnProperty.call(value, APP_SETTINGS_POST_KEY)){
         applyAppSettings(value[APP_SETTINGS_POST_KEY] || {});
@@ -8509,6 +8510,7 @@
       const blocked = isBlockedUser();
       document.body.classList.toggle('blocked-user', blocked);
       if(!blocked) return;
+      firebasePosts=[];searchPostsCache=null;postSeenUsers={};userNotifications={};
       document.body.classList.remove('auth-locked');
       authGate.classList.add('hidden');
       roleCard.classList.remove('show');
@@ -8638,7 +8640,7 @@
       const copy = document.getElementById('authCopy');
       const checking = state === "checking";
 
-      if(currentUser){
+      if(currentUser && currentProfile){
         if(isBlockedUser()){
           applyBlockedUserUI();
           return;
@@ -9453,7 +9455,7 @@
         updatedAt:Date.now(),
         createdAt:existing.createdAt || Date.now()
       };
-      if(!verifiedProfile) throw new Error("Profile could not be verified; access is not enabled.");
+      if(!verifiedProfile || currentUser?.uid!==user.uid) throw new Error("Profile could not be verified; access is not enabled.");
       if(!profile.blocked){
         const identity = {uid:user.uid, email:user.email, name:profile.name, photo:profile.photo, updatedAt:Date.now()};
         // Do not overwrite protected role, approval, Pro or moderation fields of an existing account.
@@ -9463,6 +9465,7 @@
         });
         if(!Object.keys(existing).length) await postsCommand("syncSelf");
       }
+      if(currentUser?.uid!==user.uid) throw new Error('Profile session changed');
       currentProfile = {...profile, forceLogoutAt:Number(existing.forceLogoutAt || 0), sessionStartedAt:Date.now()};
       renderAuthGate();
       updateAuthUI();
