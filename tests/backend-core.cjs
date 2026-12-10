@@ -1,0 +1,28 @@
+const assert=require('node:assert/strict');
+const {apply}=require('../functions/core.cjs');
+const auth=(uid,email,verified=true)=>({uid,token:{email,email_verified:verified}});
+const A=auth('a','thythetopen@gmail.com'),B=auth('b','b@example.invalid'),C=auth('c','c@example.invalid'),D=auth('d','d@example.invalid');
+let s={sermonUsers:Object.fromEntries([A,B,C,D].map(a=>[a.uid,{uid:a.uid,email:a.token.email,name:a.uid,photo:'',role:a===B?'content_creator':a===A?'admin':'viewer',status:a===A||a===B?'approved':'viewer',isPro:false,blocked:false}]))};
+let checks=0;
+const check=v=>{assert.ok(v);checks++;};
+const cmd=(a,action,d={})=>{s=apply(s,a,{action,...d},1000+checks);};
+function denied(a,action,d={}){const before=JSON.stringify(s);assert.throws(()=>apply(s,a,{action,...d}));assert.equal(JSON.stringify(s),before);checks++;}
+const post={images:['https://example.invalid/image.jpg'],audioUrls:['https://example.invalid/audio.mp3'],audioPublic:false,audience:'public',title:'Title',caption:'caption',authorEmail:'forged@example.invalid',likes:999};
+denied(null,'sync');denied(auth('a',A.token.email,false),'sync');denied(C,'savePost',{postId:'x',post});
+cmd(B,'savePost',{postId:'x',post});check(s.sermonPosts.x.status==='pending');check(!s.publicPostContent.x);check(s.sermonPosts.x.authorEmail===B.token.email);check(s.sermonPosts.x.likes===0);
+denied(C,'moderate',{postId:'x',status:'published'});
+cmd(A,'moderate',{postId:'x',status:'published'});check(!!s.publicPostContent.x);check(!('authorEmail' in s.publicPostContent.x));check(!('audioUrl' in s.publicPostContent.x));
+cmd(C,'like',{postId:'x',enabled:true});cmd(C,'like',{postId:'x',enabled:true});check(s.sermonPosts.x.likes===1);check(s.sermonNotifications.b.like_x_c.actorUid==='c');
+cmd(C,'seen',{postId:'x'});cmd(C,'seen',{postId:'x'});check(s.sermonPosts.x.views===1);
+cmd(C,'share',{postId:'x'});cmd(C,'share',{postId:'x'});check(s.sermonPosts.x.shares===1);
+cmd(C,'like',{postId:'x',enabled:false});check(s.sermonPosts.x.likes===0);check(!s.sermonNotifications.b.like_x_c);
+cmd(C,'follow',{targetUid:'b',enabled:true});check(s.userSocialState.c.following.b===true);
+cmd(B,'savePost',{postId:'x',post:{...post,audience:'followers'}});cmd(A,'moderate',{postId:'x',status:'published'});check(!s.publicPostContent.x);check(!!s.userPostContent.c.x);check(!s.userPostContent.d?.x);
+denied(D,'like',{postId:'x',enabled:true});cmd(C,'follow',{targetUid:'b',enabled:false});check(!s.userPostContent.c?.x);
+cmd(B,'savePost',{postId:'x',post:{...post,audience:'selected',audienceUsers:['d']}});cmd(A,'moderate',{postId:'x',status:'published'});check(!!s.userPostContent.d.x);check(!s.userPostContent.c?.x);
+cmd(A,'moderateUser',{targetUid:'d',blocked:true});check(!s.userPostContent.d);denied(D,'seen',{postId:'x'});
+cmd(A,'moderateUser',{targetUid:'d',blocked:false});check(!!s.userPostContent.d.x);
+cmd(B,'trash',{postId:'x'});check(!s.userPostContent.d?.x);check(s.userPostContent.b.x.deleted===true);
+cmd(B,'requestRestore',{postId:'x'});cmd(A,'restore',{postId:'x'});check(!!s.userPostContent.d.x);
+cmd(A,'purge',{postId:'x'});check(!s.sermonPosts.x);check(!s.userPostContent.d?.x);check(!s.sermonPostSeen.x);
+console.log(checks+' reducer checks passed');
