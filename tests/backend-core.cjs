@@ -11,7 +11,7 @@ const post={images:['https://example.invalid/image.jpg'],audioUrls:['https://exa
 denied(null,'sync');denied(auth('a',A.token.email,false),'sync');denied(C,'savePost',{postId:'x',post});
 cmd(B,'savePost',{postId:'x',post});check(s.sermonPosts.x.status==='pending');check(!s.publicPostContent.x);check(s.sermonPosts.x.authorEmail===B.token.email);check(s.sermonPosts.x.likes===0);
 denied(C,'moderate',{postId:'x',status:'published'});
-cmd(A,'moderate',{postId:'x',status:'published'});check(!!s.publicPostContent.x);check(!('authorEmail' in s.publicPostContent.x));check(!('audioUrl' in s.publicPostContent.x));
+cmd(A,'moderate',{postId:'x',status:'published'});check(!!s.publicPostContent.x);check(!('authorEmail' in s.publicPostContent.x));check(s.publicPostContent.x.audioUrl===''&&s.publicPostContent.x.audioUrls.length===0);
 cmd(C,'like',{postId:'x',enabled:true});cmd(C,'like',{postId:'x',enabled:true});check(s.sermonPosts.x.likes===1);check(s.sermonNotifications.b.like_x_c.actorUid==='c');
 cmd(C,'seen',{postId:'x'});cmd(C,'seen',{postId:'x'});check(s.sermonPosts.x.views===1);
 cmd(C,'share',{postId:'x'});cmd(C,'share',{postId:'x'});check(s.sermonPosts.x.shares===1);
