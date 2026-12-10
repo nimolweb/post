@@ -5847,8 +5847,9 @@
       setComposerMode(null); document.getElementById("titleInput").value=""; document.getElementById("captionInput").value="";
       setImageLinks([]); setAudioLinks([]);
       for(const node of [feed,seenList,notificationList,userProfileContent,adminRequestList,adminUsersList,adminOnlineList,adminActivityList,userRecoveryList])if(node)node.replaceChildren();
+      closeFeedSettingsBoard(); renderFeedSearchResults('');
       document.body.classList.add("auth-locked"); authGate.classList.remove("hidden");
-      setSharedPreviewMode(false);
+      setSharedPreviewMode(false); setSharedMoreButton(false);
     }
 
     function releaseAuthPreload(message=""){
@@ -5967,24 +5968,8 @@
           }
           updateAuthUI();
           if(user){
-            // Begin a read-only HTTPS feed request while the profile is being
-            // verified. The results are not rendered until profile validation.
-            const profileReady = ensureUserProfile(user);
-            initialHttpFeedTimer = setTimeout(() => {
-              initialHttpFeedTimer = null;
-              if(runId !== authStateRunId || feedSnapshotVersion > 0) return;
-              setFeedConnectionPhase("https-preload", "Loading posts through backup connection...");
-              fetchPostsByRest(9000).then(async value => {
-                await profileReady;
-                if(runId === authStateRunId) applyInitialHttpPosts(value,runId);
-              }).catch(error => {
-                if(runId === authStateRunId && feedSnapshotVersion === 0){
-                  console.warn("[posts3] HTTPS feed preload unavailable:",error);
-                  setFeedConnectionPhase("https-unavailable", "Waiting for Firebase; automatic retry active...");
-                }
-              });
-            },1800);
-            await profileReady;
+            // Do not read private projections until the profile has been verified.
+            await ensureUserProfile(user);
             if(runId !== authStateRunId) return;
             setFeedConnectionPhase("feed-listening", "Connecting to your posts...");
             startUserPresence(user);
@@ -8389,7 +8374,7 @@
     }
 
     function watchRealtimeData(){
-      if(!USE_FIREBASE || !currentUser || !fb.onValue) return;
+      if(!USE_FIREBASE || !currentUser || !currentProfile || isBlockedUser() || !fb.onValue) return;
       postsUnsubscribe = watchPostsSnapshot(fb.dbRef(db, 'sermonPosts'), true);
 
       // Defer secondary listeners briefly so the initial posts request gets
@@ -8468,7 +8453,15 @@
         updateAuthUI();
         renderRoleUI();
         if(profileBoard.classList.contains('open')) renderProfileBoard();
-      }, error => console.warn("Could not watch profile:", error));
+      }, error => {
+        console.warn('Could not watch profile:',error);
+        if(isFirebasePermissionError(error) && currentUser){
+          const account=currentUser; ++authStateRunId; ++feedLoadRequestId;
+          stopRealtimeWatchers(); if(notificationUnsubscribe){notificationUnsubscribe();notificationUnsubscribe=null;}
+          clearFeedRecovery(); resetAccountView(account); renderAuthGate();
+          const copy=document.getElementById('authCopy');if(copy)copy.textContent='Account access unavailable. Sign in again.';
+        }
+      });
 
       profileForceLogoutUnsubscribe = fb.onValue(fb.dbRef(db, `sermonUsers/${currentUser.uid}/forceLogoutAt`), snap => {
         const forceLogoutAt = Number(snap.val() || 0);
@@ -8735,7 +8728,7 @@
         document.getElementById('requestCreatorBtn').textContent = requested ? "Request Sent" : "Request Upload Access";
         document.getElementById('requestCreatorBtn').disabled = requested;
         roleCard.classList.add('show');
-        closeComposer();
+        closeComposer(false);
       }
 
       [adminRequestSection, adminUsersSection, adminOnlineSection, adminSettingSection, adminActivitySection].forEach(section => {
@@ -9157,7 +9150,7 @@
     }
 
     function scheduleFeedRecovery(immediate=false){
-      if(!USE_FIREBASE || (!currentUser && !hasSharedPostLink())) return;
+      if(!USE_FIREBASE || (!currentUser && !hasSharedPostLink()) || (currentUser && (!currentProfile || isBlockedUser()))) return;
       if(navigator.onLine === false) return;
       if(feedRecoveryTimer){
         if(!immediate) return;
@@ -10488,6 +10481,7 @@
     async function loadFirebasePosts(){
       searchPostsCache = null;
       if(!USE_FIREBASE) return renderPosts(demoPosts);
+      if(currentUser && (!currentProfile || isBlockedUser())) return false;
       const sharedLink = hasSharedPostLink();
       const sharedPreview = !currentUser && sharedLink;
       if(!currentUser && !sharedLink) return renderAuthGate();
@@ -11620,8 +11614,7 @@
         syncComposerPublishButtons();
         setComposerStatus("Checking image links...");
         const signedInUser = auth && auth.currentUser ? auth.currentUser : currentUser;
-        currentUser = signedInUser;
-        updateAuthUI();
+        if(!signedInUser || signedInUser.uid!==currentUser?.uid || !currentProfile || isBlockedUser())throw new Error('Verified account required');
 
         if(!signedInUser){
           alert("Please login first.");
