@@ -5830,6 +5830,27 @@
       return !!(window.AndroidAuth || window.AndroidMedia || window.AndroidShare || window.AndroidPrint);
     }
 
+    function resetAccountView(nextUser=null){
+      exitAppMediaFullscreen();
+      if(activeViewObserver)activeViewObserver.disconnect();
+      stopFeedLoadObserver();
+      feedRenderGeneration++; feedRenderPosts=[]; feedRenderedCount=0;
+      closeComposer(false); closeProfileBoard(); closeUserProfile(); closeSeenBoard(); closeNotificationBoard();
+      firebasePosts=[]; searchPostsCache=null; searchPostsCacheLoading=null; postSeenUsers={}; postShareCounts={}; userDirectory={};
+      currentFollowing={}; currentFollowers={}; allFollows={}; followerCounts={}; onlineUsers={}; userNotifications={};
+      savedPostIds=new Set(); favoriteUserIds=new Set(); userLikedPostIds=new Set(); postLikeUsers=null;
+      adminPendingUsers=[]; adminPendingPosts=[]; adminRestoreRequests=[]; adminNoticeCount=0;
+      audioStorageBases=[]; detectedAudioUrl="";
+      firebaseHasOlderPosts=false; firebaseOlderCursor=null; firebaseFullFeedLoaded=false; firebasePaginationStarted=false;
+      storageAccountUid=nextUser?.uid||"guest";
+      currentUser=nextUser; currentProfile=null;
+      setComposerMode(null); document.getElementById("titleInput").value=""; document.getElementById("captionInput").value="";
+      setImageLinks([]); setAudioLinks([]);
+      for(const node of [feed,seenList,notificationList,userProfileContent,adminRequestList,adminUsersList,adminOnlineList,adminActivityList,userRecoveryList])if(node)node.replaceChildren();
+      document.body.classList.add("auth-locked"); authGate.classList.remove("hidden");
+      setSharedPreviewMode(false);
+    }
+
     function releaseAuthPreload(message=""){
       if(!authGate) return;
       if(currentUser && currentProfile && !isBlockedUser()){
@@ -5885,12 +5906,7 @@
         try{
           setLoginBusy(true);
           const credential = fb.GoogleAuthProvider.credential(idToken);
-          const result = await fb.signInWithCredential(auth, credential);
-          currentUser = result.user || auth.currentUser;
-          updateAuthUI();
-          await ensureUserProfile(currentUser);
-          await loadAudioStorageBases();
-          await loadFirebasePosts();
+          await fb.signInWithCredential(auth, credential); // The auth-state listener is the single account bootstrap.
         }catch(error){
           console.error("Native Google sign-in failed:", error);
           const authCopy = document.getElementById('authCopy');
@@ -5930,15 +5946,7 @@
             notificationUnsubscribe();
             notificationUnsubscribe = null;
           }
-          closeComposer(false);
-          closeProfileBoard(); closeUserProfile(); closeSeenBoard(); closeNotificationBoard();
-          feed.innerHTML = '';
-          firebasePosts=[]; searchPostsCache=null; searchPostsCacheLoading=null; postSeenUsers={}; postShareCounts={}; userDirectory={};
-          currentFollowing={}; currentFollowers={}; allFollows={}; followerCounts={}; onlineUsers={}; userNotifications={};
-          savedPostIds=new Set(); favoriteUserIds=new Set();
-          storageAccountUid=user?.uid||'guest';
-          currentUser = user;
-          currentProfile = null;
+          resetAccountView(user);
           userLikedPostIds = new Set();
           postLikeUsers = null;
           authGate.classList.toggle('logged-in-preload', !!user);
@@ -6508,12 +6516,15 @@
 
     async function loadAudioStorageBases(){
       if(!USE_FIREBASE || !currentUser) return;
+      const uid=currentUser.uid;
       try{
-        const snap = await fb.get(fb.dbRef(db, `sermonAudioStorageBases/${currentUser.uid}`));
+        const snap = await fb.get(fb.dbRef(db, `sermonAudioStorageBases/${uid}`));
+        if(currentUser?.uid!==uid)return;
         const val = snap.val() || {};
         audioStorageBases = Array.isArray(val.links) ? val.links.map(normalizeAudioBase).filter(Boolean) : [];
         renderAudioStorageList();
       }catch(error){
+        if(currentUser?.uid!==uid)return;
         console.warn("Could not load audio storage links:", error);
         audioStorageBases = [];
         renderAudioStorageList();
@@ -7869,8 +7880,10 @@
 
     function watchNotifications(){
       if(!USE_FIREBASE || !currentUser || !fb.onValue) return;
-      const ref = fb.dbRef(db, `sermonNotifications/${currentUser.uid}`);
+      const uid=currentUser.uid;
+      const ref = fb.dbRef(db, `sermonNotifications/${uid}`);
       notificationUnsubscribe = fb.onValue(ref, snap => {
+        if(currentUser?.uid!==uid)return;
         userNotifications = snap.val() || {};
         pruneStaleFollowNotifications();
         pruneStaleLikeNotifications();
@@ -8195,8 +8208,8 @@
           }
         },error=>{
           if(!active) return;
-          stop();
-          onError(error);
+          const sameSession=sessionMatches();stop();
+          if(sameSession)onError(error);
         }));
       });
       return stop;
@@ -8328,6 +8341,9 @@
         }
       }, error => {
         console.warn("Could not watch posts:", error);
+        if(fullFeed && isFirebasePermissionError(error)){
+          firebasePosts=[]; searchPostsCache=null; renderPosts([]); closeComposer(false); closeSeenBoard(); closeUserProfile();
+        }
         if(!fullFeed){
           try{
             postsUnsubscribe = watchPostsSnapshot(fb.dbRef(db, 'sermonPosts'), true);
@@ -8511,11 +8527,13 @@
       document.body.classList.toggle('blocked-user', blocked);
       if(!blocked) return;
       firebasePosts=[];searchPostsCache=null;postSeenUsers={};userNotifications={};
+      exitAppMediaFullscreen();stopFeedLoadObserver();if(activeViewObserver)activeViewObserver.disconnect();
+      feedRenderPosts=[];feedRenderedCount=0;feedRenderGeneration++;
       document.body.classList.remove('auth-locked');
       authGate.classList.add('hidden');
       roleCard.classList.remove('show');
       feed.innerHTML = "";
-      closeComposer();
+      closeComposer(false);
       closeProfileBoard();
       closeNotificationBoard();
       closeUserProfile();
@@ -8654,7 +8672,7 @@
         return;
       }
 
-      if(hasSharedPostLink() && firebasePosts.length){
+      if(!currentUser && hasSharedPostLink() && firebasePosts.length){
         setSharedPreviewMode(true);
         copy.textContent = "";
         return;
@@ -9500,7 +9518,9 @@
 
     async function loadAdminRequests(){
       if(!isAdmin()) return;
+      const uid=currentUser.uid;
       const snap = await fb.get(fb.dbRef(db, 'sermonUsers'));
+      if(currentUser?.uid!==uid||!isAdmin())return;
       const allUsers = Object.values(snap.val() || {})
         .filter(Boolean)
         .sort((a,b)=>String(a.name || a.email || "").localeCompare(String(b.name || b.email || "")));
@@ -12604,12 +12624,7 @@
           return;
         }
         const provider = new fb.GoogleAuthProvider();
-        const result = await fb.signInWithPopup(auth, provider);
-        currentUser = result.user || auth.currentUser;
-        updateAuthUI();
-        await ensureUserProfile(currentUser);
-        await loadAudioStorageBases();
-        await loadFirebasePosts();
+        await fb.signInWithPopup(auth, provider); // The auth-state listener owns all session state.
       }catch(error){
         const authCopy = document.getElementById('authCopy');
         if(authCopy) authCopy.textContent = "Google sign-in was cancelled or could not open. Please try again.";
@@ -12622,8 +12637,9 @@
       // Never let a Firebase presence write block logout or the next login.
       const offlinePromise = setCurrentUserOffline();
 
-      currentUser = null;
-      currentProfile = null;
+      ++authStateRunId; ++feedLoadRequestId;
+      stopRealtimeWatchers(); if(notificationUnsubscribe){notificationUnsubscribe();notificationUnsubscribe=null;}
+      clearFeedRecovery(); resetAccountView(null);
       if(closeBoard) closeProfileBoard();
       updateAuthUI();
 
