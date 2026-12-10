@@ -11,7 +11,9 @@ const app=initializeApp({projectId:project,databaseURL:emulator?'http://'+emulat
 exports.postsCommand=onCall({region:'asia-southeast1',maxInstances:2,timeoutSeconds:30},async req=>{
  if(!req.auth||req.auth.token.email_verified!==true)throw new HttpsError('unauthenticated','Verified login required');
  const now=Date.now();let denied;
- const result=await getDatabase(app).ref('/').transaction(state=>{
+ const ref=getDatabase(app).ref('/');
+ await ref.get(); // Prime the local transaction cache; authorization is rechecked on every retry.
+ const result=await ref.transaction(state=>{
   try{denied=null;return apply(state,req.auth,req.data,now);}
   catch(e){denied=e;return undefined;}
  },undefined,false);
