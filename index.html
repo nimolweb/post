@@ -6856,6 +6856,8 @@
       if(isAdmin() || post?.authorUid === currentUser?.uid) return true;
       if(audience === "public") return true;
       if(!currentUser) return false;
+      // Non-admin feed records have already passed server audience checks.
+      if(USE_FIREBASE) return true;
       const viewerUid = currentUser.uid;
       const authorUid = post?.authorUid || "";
       if(audience === "only_me") return false;
@@ -7694,75 +7696,13 @@
       });
     }
 
-    async function pruneStaleFollowNotifications(){
-      if(!USE_FIREBASE || !currentUser) return;
-      const stale = Object.entries(userNotifications || {}).filter(([, item]) => (
-        item?.type === "follow" && item.actorUid && !currentFollowers[item.actorUid]
-      ));
-      if(!stale.length) return;
-      const updates = {};
-      stale.forEach(([id]) => {
-        updates[`sermonNotifications/${currentUser.uid}/${id}`] = null;
-        delete userNotifications[id];
-      });
-      renderNotificationList();
-      refreshNotificationBadge();
-      try{
-        await fb.update(fb.dbRef(db), updates);
-      }catch(error){
-        console.warn("Could not prune stale follow notifications:", error);
-      }
+    async function pruneStaleFollowNotifications(){ /* Canonical notifications are maintained by the backend. */
     }
 
-    async function pruneStaleLikeNotifications(){
-      if(!USE_FIREBASE || !currentUser || !postLikeUsers) return;
-      const stale = Object.entries(userNotifications || {}).filter(([, item]) => (
-        item?.type === "like" && item.actorUid && item.postId && !postLikeUsers[item.postId]?.[item.actorUid]
-      ));
-      if(!stale.length) return;
-      const updates = {};
-      stale.forEach(([id]) => {
-        updates[`sermonNotifications/${currentUser.uid}/${id}`] = null;
-        delete userNotifications[id];
-      });
-      renderNotificationList();
-      refreshNotificationBadge();
-      try{
-        await fb.update(fb.dbRef(db), updates);
-      }catch(error){
-        console.warn("Could not prune stale like notifications:", error);
-      }
+    async function pruneStaleLikeNotifications(){ /* Canonical notifications are maintained by the backend. */
     }
 
-    async function pruneDuplicateLikeNotifications(){
-      if(!USE_FIREBASE || !currentUser) return;
-      const groups = {};
-      Object.entries(userNotifications || {}).forEach(([id, item]) => {
-        if(item?.type !== "like" || !item.actorUid || !item.postId) return;
-        const key = `${item.actorUid}_${item.postId}`;
-        if(!groups[key]) groups[key] = [];
-        groups[key].push([id, item]);
-      });
-      const updates = {};
-      Object.values(groups).forEach(items => {
-        if(items.length < 2) return;
-        items.sort((a, b) => (b[1]?.createdAt || 0) - (a[1]?.createdAt || 0));
-        const stableId = items.find(([id, item]) => id === likeNotificationId(item.postId, item.actorUid));
-        const keepId = stableId?.[0] || items[0][0];
-        items.forEach(([id]) => {
-          if(id === keepId) return;
-          updates[`sermonNotifications/${currentUser.uid}/${id}`] = null;
-          delete userNotifications[id];
-        });
-      });
-      if(!Object.keys(updates).length) return;
-      renderNotificationList();
-      refreshNotificationBadge();
-      try{
-        await fb.update(fb.dbRef(db), updates);
-      }catch(error){
-        console.warn("Could not prune duplicate like notifications:", error);
-      }
+    async function pruneDuplicateLikeNotifications(){ /* Canonical notifications are maintained by the backend. */
     }
 
     function unreadNotificationCount(){
@@ -7923,23 +7863,27 @@
       }
     }
 
+    function applyBackendSocial(value){
+      currentFollowing=value.following||{};
+      currentFollowers=value.followers||{};
+      userLikedPostIds=new Set(Object.keys(value.liked||{}));
+      updatePostMetaUI();
+      refreshNotificationBadge();
+    }
     async function loadSocialData(){
       if(!USE_FIREBASE || !currentUser) return;
       try{
-        const followsSnap = await fb.get(fb.dbRef(db, isAdmin() ? 'sermonFollows' : 'sermonFollows/' + currentUser.uid));
-        const follows = isAdmin() ? (followsSnap.val() || {}) : {[currentUser.uid]:followsSnap.val() || {}};
-        followerCounts = Object.fromEntries(Object.entries(follows)
-          .map(([targetUid, followers]) => [targetUid, Object.keys(followers || {}).length]));
-        currentFollowing = Object.fromEntries(Object.entries(follows)
-          .filter(([, followers]) => followers && followers[currentUser.uid])
-          .map(([targetUid]) => [targetUid, true]));
-        currentFollowers = follows[currentUser.uid] || {};
-        pruneStaleFollowNotifications();
+        const uid=currentUser.uid;
+        const [social,counts]=await Promise.all([
+          fb.get(fb.dbRef(db,"userSocialState/"+uid)),
+          fb.get(fb.dbRef(db,"publicFollowerCounts"))
+        ]);
+        if(currentUser?.uid!==uid)return;
+        applyBackendSocial(social.val()||{});
+        followerCounts=counts.val()||{};
       }catch(error){
-        currentFollowing = {};
-        currentFollowers = {};
-        followerCounts = {};
-        console.warn("Could not load follows:", error);
+        currentFollowing={};currentFollowers={};followerCounts={};
+        console.warn("Could not read protected social state:",error);
       }
       try{
         const notificationsSnap = await fb.get(fb.dbRef(db, `sermonNotifications/${currentUser.uid}`));
@@ -8506,6 +8450,15 @@
         applyAppSettings(snap.val() || {});
       }, error => console.warn("Could not watch app settings:", error));
 
+      if(!isAdmin()){
+        const uid=currentUser.uid;
+        followsUnsubscribe=fb.onValue(fb.dbRef(db,"userSocialState/"+uid),snap=>{
+          if(currentUser?.uid===uid)applyBackendSocial(snap.val()||{});
+        },error=>console.warn("Social state unavailable:",error));
+        shareCountsUnsubscribe=fb.onValue(fb.dbRef(db,"publicFollowerCounts"),snap=>{
+          if(currentUser?.uid===uid){followerCounts=snap.val()||{};updatePostMetaUI();}
+        });
+      }
       if(isAdmin()){
       followsUnsubscribe = fb.onValue(fb.dbRef(db, 'sermonFollows'), snap => {
         applyFollowsSnapshot(snap.val() || {});
