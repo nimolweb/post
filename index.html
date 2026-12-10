@@ -7,22 +7,21 @@
   <title>JESUS LOVEME</title>
   <meta name="description" content="Church sermon image and audio post platform." />
   <meta name="theme-color" content="#081522" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.gstatic.com https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://apis.google.com https://www.googleapis.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; connect-src 'self' https: wss:; frame-src https://accounts.google.com https://*.firebaseapp.com; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.gstatic.com https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://apis.google.com https://www.googleapis.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; img-src 'self' https://images.unsplash.com data: blob:; media-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; connect-src 'none'; frame-src 'none'; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()" />
   <meta property="og:title" content="JESUS LOVEME" />
   <meta property="og:description" content="Church sermon image and audio post platform." />
-  <meta property="og:image" content="https://thythet.com/assets/site-icon.svg" />
+  <meta property="og:image" content="assets/site-icon.svg" />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://thythet.com/" />
+
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="JESUS LOVEME" />
   <meta name="twitter:description" content="Church sermon image and audio post platform." />
-  <meta name="twitter:image" content="https://thythet.com/assets/site-icon.svg" />
+  <meta name="twitter:image" content="assets/site-icon.svg" />
   <link rel="icon" type="image/svg+xml" href="assets/site-icon.svg">
 
-  <link rel="preconnect" href="https://res.cloudinary.com">
-  <link rel="preconnect" href="https://thythet.com">
+
   <link rel="preconnect" href="https://images.unsplash.com">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,7 +31,7 @@
   <style>
     @font-face{
       font-family:'Krasar';
-      src:url('https://thythet.com/assets/fonts/Krasar.woff') format('woff');
+      src:url('assets/fonts/Krasar.woff') format('woff');
       font-weight:400;
       font-display:swap;
     }
@@ -5664,19 +5663,27 @@
          /sermon-posts/audio
     */
 
-    const USE_FIREBASE = true;
+    const USE_FIREBASE = false; // Keep disabled until independent services and security rules are verified.
 
     const firebaseConfig = {
-      apiKey: "AIzaSyCZgQBrY5cwGpCra0gBqs1ZDkJPugewHhc",
-      authDomain: "thythet-podcast.firebaseapp.com",
-      databaseURL: "https://thythet-podcast-default-rtdb.asia-southeast1.firebasedatabase.app",
-      projectId: "thythet-podcast",
-      storageBucket: "thythet-podcast.firebasestorage.app",
-      messagingSenderId: "164940506015",
-      appId: "1:164940506015:web:b9956ab7b1570f4b0c7172"
+      apiKey: "",
+      authDomain: "",
+      databaseURL: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
     };
 
-    const ADMIN_EMAIL = "thythet455@gmail.com";
+    const ADMIN_EMAIL = ""; // Configure authorization with verified backend claims before enabling.
+    // Keep this app's browser storage separate even on shared hosting origins.
+    const postStorage = storage => ({
+      getItem: key => storage.getItem("nimolweb-post:" + key),
+      setItem: (key, value) => storage.setItem("nimolweb-post:" + key, value),
+      removeItem: key => storage.removeItem("nimolweb-post:" + key)
+    });
+    const postLocalStorage = postStorage(window.localStorage);
+    const postSessionStorage = postStorage(window.sessionStorage);
     const CREATOR_ROLES = new Set(["admin", "content_creator", "subscriber"]);
     const APP_SETTINGS_POST_KEY = "__appSettings";
 
@@ -5695,11 +5702,11 @@
     let savedPostIds = new Set();
     let favoriteUserIds = new Set();
     let openAdminUserActionUids = new Set();
-    let activeFeedFilter = localStorage.getItem("sermonFeedFilter") || "all";
+    let activeFeedFilter = postLocalStorage.getItem("sermonFeedFilter") || "all";
     let bottomNavSearchRequested = false;
-    let darkModeEnabled = localStorage.getItem("sermonDarkMode") === "1";
-    let fastModeEnabled = localStorage.getItem("sermonFastMode") === "1";
-    let cleanImageViewEnabled = localStorage.getItem("sermonCleanImageView") !== "0";
+    let darkModeEnabled = postLocalStorage.getItem("sermonDarkMode") === "1";
+    let fastModeEnabled = postLocalStorage.getItem("sermonFastMode") === "1";
+    let cleanImageViewEnabled = postLocalStorage.getItem("sermonCleanImageView") !== "0";
     let appFullscreenMedia = null;
     let appFullscreenPlaceholder = null;
     let appSettings = {hideImageOverlay:true, activityLogClearedAt:0, loginTitle:"JESUS LOVEME"};
@@ -5761,7 +5768,7 @@
     let audioStorageBases = [];
     let detectedAudioUrl = "";
     const AUDIO_BITRATES = [128, 160, 192];
-    let audioBitrate = Number(localStorage.getItem("sermonAudioBitrate")) || 160;
+    let audioBitrate = Number(postLocalStorage.getItem("sermonAudioBitrate")) || 160;
     if(!AUDIO_BITRATES.includes(audioBitrate)) audioBitrate = 160;
     let audioUploadBusy = false;
     let audioEncoderPromise = null;
@@ -5994,7 +6001,7 @@
             onlineUsers = {};
             savedPostIds = new Set();
             favoriteUserIds = new Set();
-            activeFeedFilter = localStorage.getItem("sermonFeedFilter") || "all";
+            activeFeedFilter = postLocalStorage.getItem("sermonFeedFilter") || "all";
             userNotifications = {};
             postLikeUsers = null;
             adminNoticeCount = 0;
@@ -6071,8 +6078,8 @@
     const demoPosts = [
       {
         id:"demo1",
-        authorName:"Thy Thet",
-        authorEmail:"thythet@gmail.com",
+        authorName:"Demo Member",
+        authorEmail:"demo@example.invalid",
         authorPhoto:"https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80",
         images:[
           "https://images.unsplash.com/photo-1438232992991-995b7058bbb3?auto=format&fit=crop&w=1200&q=82",
@@ -6204,11 +6211,11 @@
     function clientActionAllowed(key, limit=8, windowMs=60000){
       const now = Date.now();
       const storageKey = `sermonActionLimit:${key}`;
-      const record = safeJSONParse(sessionStorage.getItem(storageKey) || "[]", []);
+      const record = safeJSONParse(postSessionStorage.getItem(storageKey) || "[]", []);
       const recent = Array.isArray(record) ? record.filter(time => now - Number(time || 0) < windowMs) : [];
       if(recent.length >= limit) return false;
       recent.push(now);
-      sessionStorage.setItem(storageKey, JSON.stringify(recent));
+      postSessionStorage.setItem(storageKey, JSON.stringify(recent));
       return true;
     }
 
@@ -7490,7 +7497,7 @@
       let postEl = document.querySelector(`.post[data-post-id="${safePostId}"]`);
       if(!postEl && firebasePosts.some(post => post.id === postId)){
         activeFeedFilter = "all";
-        localStorage.setItem("sermonFeedFilter", activeFeedFilter);
+        postLocalStorage.setItem("sermonFeedFilter", activeFeedFilter);
         renderFeedFilterSettings();
         const posts = visiblePosts();
         const postIndex = posts.findIndex(post => post.id === postId);
@@ -7532,9 +7539,6 @@
     }
 
     function currentIndexBaseUrl(){
-      if(isAndroidWebViewApp()){
-        return new URL("https://thythet.com/me/");
-      }
       const url = new URL(location.href);
       url.search = "";
       url.hash = "";
@@ -7558,7 +7562,7 @@
     function postShareImage(post){
       const image = (post?.images || [])[0] || "";
       if(/^https?:\/\//i.test(image)) return image;
-      return "https://thythet.com/assets/site-icon.svg";
+      return new URL("assets/site-icon.svg", currentIndexBaseUrl()).href;
     }
 
     function createShareData(postId){
@@ -7606,11 +7610,11 @@
       if(!postId || !shareId) return;
 
       const localKey = `sermonShareClicked:${postId}:${shareId}`;
-      if(localStorage.getItem(localKey)){
+      if(postLocalStorage.getItem(localKey)){
         goToPost(postId);
         return;
       }
-      localStorage.setItem(localKey, "1");
+      postLocalStorage.setItem(localKey, "1");
 
       try{
         await fb.runTransaction(fb.dbRef(db, `shareCounts/${shareCountKey(postId)}`), count => Number(count || 0) + 1);
@@ -7630,7 +7634,7 @@
           });
         }
       }catch(error){
-        localStorage.removeItem(localKey);
+        postLocalStorage.removeItem(localKey);
         console.warn("Could not count shared link click:", error);
       }
       goToPost(postId);
@@ -7823,7 +7827,7 @@
       const wasSaved = isSavedPost(postId);
       if(wasSaved) savedPostIds.delete(postId);
       else savedPostIds.add(postId);
-      localStorage.setItem("sermonSavedPosts", JSON.stringify([...savedPostIds]));
+      postLocalStorage.setItem("sermonSavedPosts", JSON.stringify([...savedPostIds]));
       refreshSavedFavoriteUI();
       if(activeFeedFilter === "saved") renderPostsPreservingAudio(visiblePosts());
       if(!USE_FIREBASE) return;
@@ -7844,7 +7848,7 @@
       const wasFavorite = isFavoriteUser(uid);
       if(wasFavorite) favoriteUserIds.delete(uid);
       else favoriteUserIds.add(uid);
-      localStorage.setItem("sermonFavoriteUsers", JSON.stringify([...favoriteUserIds]));
+      postLocalStorage.setItem("sermonFavoriteUsers", JSON.stringify([...favoriteUserIds]));
       refreshSavedFavoriteUI();
       if(userProfileBoard.classList.contains('open') && userProfileBoard.dataset.profileUid === uid) openUserProfile(uid);
       if(activeFeedFilter === "favorite") renderPostsPreservingAudio(visiblePosts());
@@ -7956,8 +7960,8 @@
         savedPostIds = new Set(Object.keys(prefs.savedPosts || {}));
         favoriteUserIds = new Set(Object.keys(prefs.favoriteUsers || {}));
       }catch(error){
-        savedPostIds = new Set(safeJSONParse(localStorage.getItem("sermonSavedPosts") || "[]", []));
-        favoriteUserIds = new Set(safeJSONParse(localStorage.getItem("sermonFavoriteUsers") || "[]", []));
+        savedPostIds = new Set(safeJSONParse(postLocalStorage.getItem("sermonSavedPosts") || "[]", []));
+        favoriteUserIds = new Set(safeJSONParse(postLocalStorage.getItem("sermonFavoriteUsers") || "[]", []));
         console.warn("Could not load profile preferences:", error);
       }
       updateAuthUI();
@@ -8528,7 +8532,7 @@
       if(wasFollowing) delete currentFollowing[targetUid];
       if(wasFollowing && favoriteUserIds.has(targetUid)){
         favoriteUserIds.delete(targetUid);
-        localStorage.setItem("sermonFavoriteUsers", JSON.stringify([...favoriteUserIds]));
+        postLocalStorage.setItem("sermonFavoriteUsers", JSON.stringify([...favoriteUserIds]));
         if(USE_FIREBASE) fb.set(fb.dbRef(db, `sermonUsers/${currentUser.uid}/favoriteUsers/${targetUid}`), null).catch(()=>{});
       }
       followerCounts[targetUid] = Math.max(0, followerCount(targetUid) + (wasFollowing ? -1 : 1));
@@ -8580,7 +8584,7 @@
     }
 
     function isAdmin(){
-      return currentUser && currentUser.email === ADMIN_EMAIL;
+      return currentUser && !!ADMIN_EMAIL && currentUser.email === ADMIN_EMAIL;
     }
 
     function canUpload(){
@@ -9111,7 +9115,7 @@
 
     function setFeedFilter(filter){
       activeFeedFilter = filter || "all";
-      localStorage.setItem("sermonFeedFilter", activeFeedFilter);
+      postLocalStorage.setItem("sermonFeedFilter", activeFeedFilter);
       renderFeedFilterSettings();
       renderPostsPreservingAudio(visiblePosts());
       syncBottomNavState();
@@ -9163,7 +9167,7 @@
     function setDarkMode(enabled){
       darkModeEnabled = !!enabled;
       document.body.classList.toggle('dark-mode', darkModeEnabled);
-      localStorage.setItem("sermonDarkMode", darkModeEnabled ? "1" : "0");
+      postLocalStorage.setItem("sermonDarkMode", darkModeEnabled ? "1" : "0");
       const toggle = document.getElementById('darkModeToggle');
       if(toggle){
         toggle.classList.toggle('active', darkModeEnabled);
@@ -9175,7 +9179,7 @@
     function setFastMode(enabled){
       fastModeEnabled = !!enabled;
       document.body.classList.toggle('fast-mode', fastModeEnabled);
-      localStorage.setItem("sermonFastMode", fastModeEnabled ? "1" : "0");
+      postLocalStorage.setItem("sermonFastMode", fastModeEnabled ? "1" : "0");
       const toggle = document.getElementById('fastModeToggle');
       if(toggle){
         toggle.classList.toggle('active', fastModeEnabled);
@@ -9187,7 +9191,7 @@
     function setCleanImageView(enabled){
       cleanImageViewEnabled = !!enabled;
       document.body.classList.toggle('clean-image-view', cleanImageViewEnabled);
-      localStorage.setItem("sermonCleanImageView", cleanImageViewEnabled ? "1" : "0");
+      postLocalStorage.setItem("sermonCleanImageView", cleanImageViewEnabled ? "1" : "0");
       if(window.AndroidMedia?.setFullscreen){
         try{ window.AndroidMedia.setFullscreen(cleanImageViewEnabled); }catch(error){}
       }
@@ -9580,7 +9584,7 @@
       }catch(error){
         console.warn("Profile unavailable; using restricted session until sync:", error);
       }
-      const admin = user.email === ADMIN_EMAIL;
+      const admin = !!ADMIN_EMAIL && user.email === ADMIN_EMAIL;
       const profile = {
         uid:user.uid,
         email:user.email || "",
@@ -9738,7 +9742,7 @@
 
       const userHtml = users.length ? users.map(user => `
         <div class="request-row" data-request-uid="${escapeHTML(user.uid)}">
-          ${safeImageTag(user.photo || "https://thythet.com/assets/audio/mic-fill.svg?v=2", "", "request-avatar")}
+          ${safeImageTag(user.photo || "assets/audio/mic-fill.svg?v=2", "", "request-avatar")}
           <div class="request-meta">
             <strong>${escapeHTML(user.name || "Church Member")}</strong>
             <span class="request-subline">${followerStatusHTML(user.uid)}</span>
@@ -9791,7 +9795,7 @@
         const statusClass = status === "approved" ? "approved" : (status === "rejected" ? "rejected" : "requested");
         return `
         <div class="request-row user-row ${isBlocked ? "blocked" : ""} ${isActionsOpen ? "actions-open" : ""}" data-user-uid="${escapeHTML(user.uid)}">
-          ${safeImageTag(user.photo || "https://thythet.com/assets/audio/mic-fill.svg?v=2", "", "request-avatar")}
+          ${safeImageTag(user.photo || "assets/audio/mic-fill.svg?v=2", "", "request-avatar")}
           <div class="request-meta">
             <div class="request-title-line">
               <strong>${escapeHTML(user.name || "Church Member")}</strong>
@@ -9830,7 +9834,7 @@
         const email = user.email || "";
         return `
         <div class="request-row admin-online-row" data-online-user-uid="${escapeHTML(user.uid)}">
-          ${safeImageTag(user.photo || "https://thythet.com/assets/audio/mic-fill.svg?v=2", "", "admin-online-avatar")}
+          ${safeImageTag(user.photo || "assets/audio/mic-fill.svg?v=2", "", "admin-online-avatar")}
           <div class="request-meta">
             <div class="admin-online-name-line">
               <strong>${escapeHTML(name)}</strong>
@@ -9945,7 +9949,7 @@
       const hdImages = Array.isArray(post.hdImages)
         ? post.hdImages
         : (post.hdUpload ? images.map(() => true) : []);
-      const firstAvatar = safeImageURL(post.authorPhoto, "https://thythet.com/assets/audio/mic-fill.svg?v=2");
+      const firstAvatar = safeImageURL(post.authorPhoto, "assets/audio/mic-fill.svg?v=2");
       const safeCaption = escapeHTML(post.caption || "");
       const safeTitle = escapeHTML(post.title || "");
       const displayCaption = safeTitle
@@ -10243,8 +10247,8 @@
       if(currentUser && !clientActionAllowed(`view:${currentUser.uid}`, 80, 60000)) return;
       await recordPostSeen(postId, postEl);
       const sessionKey = `sermonPostViewed:${postId}`;
-      if(sessionStorage.getItem(sessionKey)) return;
-      sessionStorage.setItem(sessionKey, "1");
+      if(postSessionStorage.getItem(sessionKey)) return;
+      postSessionStorage.setItem(sessionKey, "1");
 
       const post = firebasePosts.find(entry => entry.id === postId);
       if(post) post.views = Number(post.views || 0) + 1;
@@ -10254,7 +10258,7 @@
         const countRef = fb.dbRef(db, `sermonPosts/${postId}/views`);
         await fb.runTransaction(countRef, count => Number(count || 0) + 1);
       }catch(error){
-        sessionStorage.removeItem(sessionKey);
+        postSessionStorage.removeItem(sessionKey);
         if(viewBtn) viewBtn.textContent = currentCount;
         if(post) post.views = Math.max(0, Number(post.views || 0) - 1);
         console.warn("Could not update view count:", error);
@@ -11142,6 +11146,7 @@
     }
 
     async function uploadImageToCloudinary(file, index, button){
+      if(!USE_FIREBASE) throw new Error("Cloud uploads disabled during independent setup.");
       if(!file) return;
       if(!isUploadableImageFile(file)){
         setComposerStatusMessage("Please choose an image file.", "error");
@@ -11368,6 +11373,7 @@
     }
 
     async function uploadAudioToCloudinary(file, button, index=0){
+      if(!USE_FIREBASE) throw new Error("Cloud uploads disabled during independent setup.");
       if(!file) return;
       const audioExtOk = /\.(mp3|m4a|aac|wav|ogg|oga|webm)$/i.test(file.name || "");
       if(!file.type?.startsWith("audio/") && !audioExtOk){
@@ -11762,7 +11768,7 @@
     function saveComposerDraft(){
       if(editingPostId) return;
       try{
-        localStorage.setItem(COMPOSER_DRAFT_KEY, JSON.stringify(composerDraftPayload()));
+        postLocalStorage.setItem(COMPOSER_DRAFT_KEY, JSON.stringify(composerDraftPayload()));
       }catch(error){
         console.warn("Could not save composer draft:", error);
       }
@@ -11771,7 +11777,7 @@
     function loadComposerDraft(){
       if(editingPostId) return false;
       try{
-        const draft = safeJSONParse(localStorage.getItem(COMPOSER_DRAFT_KEY) || "null", null);
+        const draft = safeJSONParse(postLocalStorage.getItem(COMPOSER_DRAFT_KEY) || "null", null);
         if(!draft) return false;
         document.getElementById('titleInput').value = draft.title || "";
         document.getElementById('captionInput').value = draft.caption || "";
@@ -11800,7 +11806,7 @@
     }
 
     function clearComposerDraft(){
-      localStorage.removeItem(COMPOSER_DRAFT_KEY);
+      postLocalStorage.removeItem(COMPOSER_DRAFT_KEY);
     }
 
     function resetComposer(){
@@ -12010,8 +12016,8 @@
       }else{
         const post = {
           id:"local_" + Date.now(),
-          authorName:"Thy Thet",
-          authorEmail:"thythet@gmail.com",
+          authorName:"Demo Member",
+          authorEmail:"demo@example.invalid",
           authorPhoto:"https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80",
           images: images.length ? images : demoPosts[0].images,
           hdImages: images.length ? hdImages : [],
@@ -12433,7 +12439,7 @@
           return;
         }
         audioBitrate = value;
-        localStorage.setItem("sermonAudioBitrate", String(value));
+        postLocalStorage.setItem("sermonAudioBitrate", String(value));
         setAudioConvertSummary("");
       });
     }
@@ -13456,8 +13462,9 @@
       if(event.key === "Escape") exitAppMediaFullscreen();
     });
     updateConnectionState(navigator.onLine !== false, false);
-    renderAuthGate("checking");
-    bootstrapFirebase().catch(error => console.error("[posts3] Firebase boot:",error));
+    renderAuthGate("ready");
+    document.getElementById("authCopy").textContent = "Independent Posts setup: cloud services are disabled until configuration and security checks are complete.";
+    ["gateLoginBtn", "welcomeImageBtn", "sharedLoginBtn"].forEach(id => { const button = document.getElementById(id); if(button) button.disabled = true; });
   </script>
 </body>
 </html>
