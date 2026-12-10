@@ -28,6 +28,8 @@ window.__postsTest = {
  },
  openEdit(id){setComposerMode(firebasePosts.find(p=>p.id===id));},
  setDark(on){setDarkMode(on);},
+ storageFixture(rows){currentProfile.cloudinaryStorages=rows;renderCloudinarySettings();renderCloudinaryStorageSelect();},
+ storageChoice(){return activeCloudinarySettings();},
 };
 `;
 const end=html.lastIndexOf('</script>');
@@ -62,6 +64,13 @@ for(const [browserType,opts] of [[chromium,{viewport:{width:1440,height:900}}],[
   await page.goto('https://posts.test/fixture',{waitUntil:'load'});
   await page.waitForFunction(()=>!!window.__postsTest);
   await page.evaluate(()=>window.__postsTest.session('alice','content_creator'));
+  await page.evaluate(()=>window.__postsTest.storageFixture([{cloudName:'alice-cloud',uploadPreset:'alice-preset',folder:'church'},{cloudName:'alice-second',uploadPreset:'second-preset',folder:'sermons'}]));
+  check(await page.locator('#cloudinaryStorageSelect option').count()===2,'Two personal storage choices');
+  await page.locator('#cloudinaryStorageSelect').evaluate(el=>{el.value='1';el.dispatchEvent(new Event('change'));});
+  check((await page.evaluate(()=>window.__postsTest.storageChoice())).cloudName==='alice-second','Selected second storage');
+  await page.locator('#addCloudinaryStorageBtn').evaluate(el=>el.click());
+  check(await page.locator('.cloudinary-storage-card').count()===3,'Add blank storage row retained');
+  check(await page.locator('#cloudinaryStorageSelect option').count()===2,'Blank row excluded from upload choices');
   const publicPost=post('alice','Public demo');
   const secret=post('alice','Secret owner-only demo','only_me');
   await page.evaluate(({publicPost,secret})=>window.__postsTest.setFeed({pub:publicPost,secret}),{publicPost,secret});
@@ -74,6 +83,7 @@ for(const [browserType,opts] of [[chromium,{viewport:{width:1440,height:900}}],[
   await page.evaluate(()=>window.__postsTest.session('bob'));
   check(await page.locator('#feed .post[data-post-id]').count()===0,'Previous feed removed immediately');
   check(await page.locator('#titleInput').inputValue()==='','Private composer cleared');
+  check((await page.evaluate(()=>window.__postsTest.storageChoice())).cloudName==='','Previous storage not available to next account');
   check(await page.evaluate(()=>window.__postsTest.storageGet('sermonComposerDraft'))===null,'Drafts scoped by account');
   await page.evaluate(({secret})=>{const w=window.__oldWatch;w.listeners.get('userPostContent/alice').cb({val:()=>({secret})});w.listeners.get('publicPostContent').cb({val:()=>({})});},{secret});
   check(await page.locator('.post[data-post-id="secret"]').count()===0,'Stale account callback rejected');
