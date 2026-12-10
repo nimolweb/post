@@ -1,14 +1,18 @@
 name: Posts backend tests (no deploy)
 on:
   push:
-    branches: [main]
+    branches: [development/phase-3.8.2]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: posts-backend-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
+    if: github.ref == 'refs/heads/development/phase-3.8.2'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,4 +24,6 @@ jobs:
           java-version: '21'
       - run: npm test
       - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm install --prefix functions --ignore-scripts --no-audit --no-fund
       - run: npm run test:rules
+      - run: npm run test:callable
