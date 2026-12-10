@@ -6773,6 +6773,7 @@
     }
 
     function seenUserCount(postId){
+      if(USE_FIREBASE) return Number(firebasePosts.find(post=>post.id===postId)?.views || 0);
       return seenUsersForPost(postId).length;
     }
 
@@ -6812,8 +6813,7 @@
     }
 
     function shareCountForPost(post){
-      const liveCount = postShareCounts[shareCountKey(post?.id)];
-      return Number(liveCount ?? post?.shares ?? 0);
+      return Number(post?.shares ?? 0);
     }
 
     function isFollowing(uid){
@@ -6988,11 +6988,15 @@
       if(viewCount) viewCount.textContent = seenUserCount(postId);
     }
 
-    function openSeenBoard(postId){
-      const users = seenUsersForPost(postId);
+    async function openSeenBoard(postId){
       const post = firebasePosts.find(item => item.id === postId);
+      if(USE_FIREBASE && currentUser && (isAdmin() || post?.authorUid===currentUser.uid)){
+        const uid=currentUser.uid;
+        try{const snap=await fb.get(fb.dbRef(db,`sermonPostSeen/${postId}`));if(currentUser?.uid!==uid)return;postSeenUsers[postId]=snap.val()||{};}catch(error){console.warn('Seen details unavailable',error);}
+      }
+      const users = seenUsersForPost(postId);
       seenBoard.dataset.postId = postId || "";
-      seenTitle.textContent = `Seen by ${users.length}`;
+      seenTitle.textContent = `Seen by ${seenUserCount(postId)}`;
       if(seenTotalViews) seenTotalViews.querySelector('span').textContent = `Total Views ${compactNumber(post?.views || 0)}`;
       seenList.innerHTML = users.length ? users.map(user => `
         <div class="seen-row" data-seen-user-uid="${escapeHTML(user.uid || "")}">
@@ -7009,7 +7013,7 @@
             </button>
           ` : ""}
         </div>
-      `).join("") : `<div class="empty">No seen users yet.</div>`;
+      `).join("") : `<div class="empty">${USE_FIREBASE && !isAdmin() && post?.authorUid!==currentUser?.uid ? "Viewer identities are private." : "No seen users yet."}</div>`;
       seenBoard.classList.add('open');
       seenBoard.setAttribute('aria-hidden', 'false');
     }
@@ -7806,62 +7810,15 @@
       };
     }
 
-    async function sendNotification(toUid, data, actor=null){
-      if(!USE_FIREBASE || !toUid || !currentUser || toUid === currentUser.uid) return;
-      try{
-        const ref = fb.push(fb.dbRef(db, `sermonNotifications/${toUid}`));
-        await fb.set(ref, {
-          ...data,
-          ...actorPayload(actor || {}),
-          createdAt:Date.now(),
-          read:false
-        });
-      }catch(error){
-        console.warn("Could not send notification:", error);
-      }
-    }
 
-    async function removeFollowNotifications(toUid, actorUid){
-      if(!USE_FIREBASE || !toUid || !actorUid) return;
-      try{
-        const notificationsRef = fb.dbRef(db, `sermonNotifications/${toUid}`);
-        const snap = await fb.get(notificationsRef);
-        const notifications = snap.val() || {};
-        const updates = {};
-        Object.entries(notifications).forEach(([id, item]) => {
-          if(item?.type === "follow" && item?.actorUid === actorUid){
-            updates[id] = null;
-          }
-        });
-        updates[`follow_${actorUid}`] = null;
-        if(Object.keys(updates).length) await fb.update(notificationsRef, updates);
-      }catch(error){
-        console.warn("Could not remove follow notifications:", error);
-      }
-    }
+
+
 
     function likeNotificationId(postId, actorUid){
       return `like_${postId}_${actorUid}`.replace(/[.#$\/\[\]]/g, "_");
     }
 
-    async function removeLikeNotifications(toUid, actorUid, postId){
-      if(!USE_FIREBASE || !toUid || !actorUid || !postId) return;
-      try{
-        const notificationsRef = fb.dbRef(db, `sermonNotifications/${toUid}`);
-        const snap = await fb.get(notificationsRef);
-        const notifications = snap.val() || {};
-        const updates = {};
-        Object.entries(notifications).forEach(([id, item]) => {
-          if(item?.type === "like" && item?.actorUid === actorUid && item?.postId === postId){
-            updates[id] = null;
-          }
-        });
-        updates[likeNotificationId(postId, actorUid)] = null;
-        if(Object.keys(updates).length) await fb.update(notificationsRef, updates);
-      }catch(error){
-        console.warn("Could not remove like notifications:", error);
-      }
-    }
+
 
     function applyBackendSocial(value){
       currentFollowing=value.following||{};
@@ -8394,21 +8351,8 @@
 
     async function cleanupInvalidPostsForAdmin(posts=[]){
       if(!USE_FIREBASE || !isAdmin()) return;
-      const invalidPosts = posts.filter(post => !isValidPost(post));
-      if(!invalidPosts.length) return;
-      const updates = {};
-      invalidPosts.forEach(post => {
-        if(!post.id) return;
-        updates[`sermonPosts/${post.id}`] = null;
-        updates[`sermonPostLikes/${post.id}`] = null;
-        updates[`sermonPostSeen/${post.id}`] = null;
-        updates[`sermonPostSaves/${post.id}`] = null;
-      });
-      if(!Object.keys(updates).length) return;
-      try{
-        await fb.update(fb.dbRef(db), updates);
-      }catch(error){
-        console.warn("Could not clean invalid posts:", error);
+      for(const post of posts.filter(p=>p.id&&!isValidPost(p))){
+        await postsCommand("purge",{postId:post.id}).catch(error=>console.warn("Invalid post cleanup denied:",error));
       }
     }
 
@@ -8547,26 +8491,7 @@
       }
     }
 
-    async function notifyFollowersOfPost(postId, post){
-      if(!USE_FIREBASE || !postId || !post?.authorUid || !currentUser) return;
-      if(!["public","followers","followers_following"].includes(normalizeAudience(post.audience || "public"))) return;
-      try{
-        const snap = await fb.get(fb.dbRef(db, `sermonFollows/${post.authorUid}`));
-        const followers = Object.keys(snap.val() || {}).filter(uid => uid !== post.authorUid);
-        await Promise.all(followers.map(uid => sendNotification(uid, {
-          type:"new_post",
-          postId,
-          postCaption:postTextPreview(post).slice(0, 80)
-        }, {
-          uid:post.authorUid,
-          name:post.authorName,
-          email:post.authorEmail,
-          photo:post.authorPhoto
-        })));
-      }catch(error){
-        console.warn("Could not notify followers:", error);
-      }
-    }
+
 
     function isAdmin(){
       return isVerifiedAdmin(currentUser);
@@ -9536,6 +9461,7 @@
         await fb.set(fb.dbRef(db, "publicProfiles/" + user.uid), {
           uid:user.uid, name:String(profile.name).slice(0,160), photo:String(profile.photo).slice(0,2048)
         });
+        if(!Object.keys(existing).length) await postsCommand("syncSelf");
       }
       currentProfile = {...profile, forceLogoutAt:Number(existing.forceLogoutAt || 0), sessionStartedAt:Date.now()};
       renderAuthGate();
@@ -10612,7 +10538,7 @@
         });
       }else{
         postLikeUsers = null;
-        userLikedPostIds = new Set();
+        if(currentUser) { const uid=currentUser.uid; fb.get(fb.dbRef(db,'userSocialState/'+uid)).then(s=>{if(currentUser?.uid===uid)applyBackendSocial(s.val()||{});}).catch(error=>console.warn('Social state unavailable:',error)); }
       }
       // Admin requests are optional on first paint; load without blocking.
       if(isAdmin()) loadAdminRequests().catch(error => console.warn("Admin requests load skipped:", error));
