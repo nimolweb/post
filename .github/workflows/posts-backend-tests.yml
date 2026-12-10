@@ -27,3 +27,6 @@ jobs:
       - run: npm install --prefix functions --ignore-scripts --no-audit --no-fund
       - run: npm run test:rules
       - run: npm run test:callable
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.57.0
+      - run: npx playwright install --with-deps chromium firefox
+      - run: node tests/browser-privacy.mjs
