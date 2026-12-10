@@ -5314,7 +5314,8 @@
         </div>
         <div class="profile-tab-panel" data-profile-panel="storage">
           <section class="profile-section">
-            <div class="section-title">Private Cloudinary Storage</div>
+            <div class="section-title">Personal Cloudinary Storage</div>
+              <p class="muted">Use your own cloud name, unsigned preset and folder. Uploaded media links may be public even when a post is restricted. Never enter API secrets.</p>
             <div class="cloudinary-settings">
               <div id="cloudinaryStorageRows"></div>
               <div class="cloudinary-settings-actions">
@@ -8565,17 +8566,45 @@
         || {cloudName:"", uploadPreset:"", folder:"grace-media"};
     }
 
+    function normalizeCloudinaryStorage(item){
+      const cloudName=String(item?.cloudName||"").trim();
+      const uploadPreset=String(item?.uploadPreset||"").trim();
+      const folder=String(item?.folder||"grace-media").trim()||"grace-media";
+      if(!/^[A-Za-z0-9_-]{1,128}$/.test(cloudName))throw new Error("Enter a valid Cloudinary cloud name.");
+      if(!uploadPreset || uploadPreset.length>256 || /[\u0000-\u001f\u007f]/.test(uploadPreset))throw new Error("Enter a valid unsigned upload preset.");
+      if(folder.length>255 || /[\u0000-\u001f\u007f\\]/.test(folder) || folder.split("/").some(part=>part==="."||part===".."))throw new Error("Enter a valid Cloudinary folder.");
+      return {cloudName,uploadPreset,folder};
+    }
+
+    function unsignedCloudinaryRequest(settings,file,kind){
+      const storage=normalizeCloudinaryStorage(settings);
+      if(kind!=="image"&&kind!=="audio")throw new Error("Unsupported upload type.");
+      const formData=new FormData();
+      if(kind==="audio")formData.append("file",file,file.name);
+      else formData.append("file",file);
+      formData.append("upload_preset",storage.uploadPreset);
+      formData.append("folder",kind==="audio"?storage.folder.replace(/\/+$/,"")+"/audio":storage.folder);
+      return {url:"https://api.cloudinary.com/v1_1/"+encodeURIComponent(storage.cloudName)+"/"+(kind==="audio"?"auto":"image")+"/upload",formData};
+    }
+
+    function verifiedCloudinaryUploadUrl(result,settings,kind){
+      const storage=normalizeCloudinaryStorage(settings);
+      let url;
+      try{url=new URL(result?.secure_url);}catch{throw new Error("Invalid Cloudinary upload response.");}
+      const path=url.pathname.split("/");
+      if(url.protocol!=="https:"||url.hostname!=="res.cloudinary.com"||url.port||url.username||url.password||path[1]!==storage.cloudName||path[2]!==(kind==="audio"?"video":"image")||path[3]!=="upload"){
+        throw new Error("Upload response does not match the selected Cloudinary storage.");
+      }
+      return url.href;
+    }
+
     function cloudinaryStorageList(){
       const storages = Array.isArray(currentProfile?.cloudinaryStorages)
         ? currentProfile.cloudinaryStorages
         : [];
       const legacy = currentProfile?.cloudinary;
       const source = storages.length ? storages : (legacy?.cloudName || legacy?.uploadPreset ? [legacy] : []);
-      return source.map(item => ({
-        cloudName:String(item?.cloudName || "").trim(),
-        uploadPreset:String(item?.uploadPreset || "").trim(),
-        folder:String(item?.folder || "grace-media").trim() || "grace-media"
-      }));
+      return source.flatMap(item=>{try{return [normalizeCloudinaryStorage(item)];}catch{return [];}});
     }
 
     function renderCloudinaryStorageSelect(){
@@ -8822,7 +8851,7 @@
       target.innerHTML = rows.map((storage, index) => `
         <div class="cloudinary-storage-card ${storage.cloudName || storage.uploadPreset ? "" : "open"}" data-cloudinary-storage-index="${index}">
           <div class="cloudinary-storage-head">
-            <span>Private Cloudinary Storage ${index + 1}</span>
+            <span>Personal Cloudinary Storage ${index + 1}</span>
             <button class="cloudinary-storage-menu" type="button" aria-label="Open storage settings" title="Open storage settings">${icons.ellipsis}</button>
           </div>
           <div class="cloudinary-storage-form">
@@ -9007,27 +9036,24 @@
 
     async function saveCloudinarySettings(){
       if(!USE_FIREBASE || !currentUser) return renderAuthGate();
-      const payload = readCloudinaryStorageRows()
-        .filter(item => item.cloudName && item.uploadPreset)
-        .map(item => ({
-          cloudName:item.cloudName,
-          uploadPreset:item.uploadPreset,
-          folder:item.folder || "grace-media"
-        }));
+      if(!currentUser.emailVerified || !currentProfile || isBlockedUser())return;
+      const uid=currentUser.uid, generation=accountViewGeneration;
       try{
+        const payload=readCloudinaryStorageRows().filter(item=>item.cloudName||item.uploadPreset).map(normalizeCloudinaryStorage);
         setCloudinarySettingsStatus("Saving...");
-        await fb.update(fb.dbRef(db, `sermonUsers/${currentUser.uid}`), {
+        await fb.update(fb.dbRef(db, `sermonUsers/${uid}`), {
           cloudinary:null,
           cloudinaryStorages:payload.length ? payload : null,
           updatedAt:Date.now()
         });
+        if(generation!==accountViewGeneration||currentUser?.uid!==uid||isBlockedUser())return;
         currentProfile = {...(currentProfile || {}), cloudinary:null, cloudinaryStorages:payload.length ? payload : null};
         renderCloudinarySettings();
         renderCloudinaryStorageSelect();
         setCloudinarySettingsStatus(payload.length ? `${payload.length} Cloudinary storage saved.` : "No Cloudinary storage saved.", "success");
       }catch(error){
         console.error("Could not save Cloudinary settings:", error);
-        setCloudinarySettingsStatus("Could not save Cloudinary settings.", "error");
+        if(generation===accountViewGeneration) setCloudinarySettingsStatus(error.message || "Could not save Cloudinary settings.", "error");
       }
     }
 
@@ -10898,6 +10924,8 @@
 
     async function uploadImageToCloudinary(file, index, button){
       if(!USE_FIREBASE) throw new Error("Cloud uploads disabled during independent setup.");
+      if(!currentUser?.emailVerified||!currentProfile||isBlockedUser()||!canUpload())throw new Error("Approved creator access required.");
+      const generation=accountViewGeneration;
       if(!file) return;
       if(!isUploadableImageFile(file)){
         setComposerStatusMessage("Please choose an image file.", "error");
@@ -10905,8 +10933,8 @@
       }
       const settings = activeCloudinarySettings();
       if(!settings.cloudName || !settings.uploadPreset){
-        setComposerStatusMessage("Set up your private Cloudinary storage in Profile > Storage first.", "error");
-        alert("Please set up your private Cloudinary storage first.\n\nGo to Profile > Storage > Private Cloudinary Storage.");
+        setComposerStatusMessage("Set up your personal Cloudinary storage in Profile > Storage first.", "error");
+        alert("Please set up your personal Cloudinary storage first.\n\nGo to Profile > Storage > Personal Cloudinary Storage.");
         return;
       }
       const progressId = addUploadProgressRow(file.name || `Image ${index + 1}`);
@@ -10919,26 +10947,24 @@
         const uploadFile = await convertImageToWebp(file, {hd:useHd});
         const uploadLabel = uploadFile === file ? "Uploading original image..." : (useHd ? "Uploading HD WebP image..." : "Uploading WebP image...");
         setComposerStatusMessage(uploadLabel);
-        const formData = new FormData();
-        formData.append("file", uploadFile);
-        formData.append("upload_preset", settings.uploadPreset);
-        if(settings.folder) formData.append("folder", settings.folder);
+        if(generation!==accountViewGeneration||isBlockedUser())return;
+        const request=unsignedCloudinaryRequest(settings,uploadFile,"image");
         setUploadProgress(progressId, 1);
-        const result = await uploadCloudinaryWithProgress(
-          `https://api.cloudinary.com/v1_1/${encodeURIComponent(settings.cloudName)}/image/upload`,
-          formData,
-          percent => setUploadProgress(progressId, percent)
-        );
+        const result=await uploadCloudinaryWithProgress(request.url,request.formData,percent=>{if(generation===accountViewGeneration)setUploadProgress(progressId,percent);});
+        if(generation!==accountViewGeneration||isBlockedUser())return;
+        const uploadedUrl=verifiedCloudinaryUploadUrl(result,settings,"image");
         setUploadProgress(progressId, 100);
         syncImageLinkValues();
-        imageLinkValues[index] = cloudinaryDisplayImageUrl(result.secure_url);
+        imageLinkValues[index] = cloudinaryDisplayImageUrl(uploadedUrl);
         imageHdValues[index] = useHd;
         renderImageLinkFields(imageLinkValues);
         const duplicateAccepted = await reviewDuplicateImageLinks();
+        if(generation!==accountViewGeneration||isBlockedUser())return;
         saveComposerDraft();
         if(duplicateAccepted) setComposerStatusMessage("Image uploaded.", "success");
         hideUploadProgress(progressId, 650);
       }catch(error){
+        if(generation!==accountViewGeneration)return;
         console.error("Cloudinary upload failed:", error);
         failUploadProgressRow(progressId, "Failed");
         hideUploadProgress(progressId, 1800);
@@ -11125,6 +11151,8 @@
 
     async function uploadAudioToCloudinary(file, button, index=0){
       if(!USE_FIREBASE) throw new Error("Cloud uploads disabled during independent setup.");
+      if(!currentUser?.emailVerified||!currentProfile||isBlockedUser()||!canUpload())throw new Error("Approved creator access required.");
+      const generation=accountViewGeneration;
       if(!file) return;
       const audioExtOk = /\.(mp3|m4a|aac|wav|ogg|oga|webm)$/i.test(file.name || "");
       if(!file.type?.startsWith("audio/") && !audioExtOk){
@@ -11139,8 +11167,8 @@
       }
       const settings = activeCloudinarySettings();
       if(!settings.cloudName || !settings.uploadPreset){
-        setComposerStatusMessage("Set up your private Cloudinary storage in Profile > Storage first.", "error");
-        alert("Please set up your private Cloudinary storage first.\n\nGo to Profile > Storage > Private Cloudinary Storage.");
+        setComposerStatusMessage("Set up your personal Cloudinary storage in Profile > Storage first.", "error");
+        alert("Please set up your personal Cloudinary storage first.\n\nGo to Profile > Storage > Personal Cloudinary Storage.");
         return;
       }
       const selectedBitrate = audioBitrate;
@@ -11180,24 +11208,21 @@
         audioStage = "upload";
         setAudioProgressStage(progressId, "Uploading MP3 to Cloudinary...", 65);
         setComposerStatusMessage("Uploading compressed MP3 to Cloudinary...");
-        const formData = new FormData();
-        formData.append("file", uploadFile, uploadFile.name);
-        formData.append("upload_preset", settings.uploadPreset);
-        if(settings.folder) formData.append("folder", settings.folder + "/audio");
-        const result = await uploadCloudinaryWithProgress(
-          "https://api.cloudinary.com/v1_1/" + encodeURIComponent(settings.cloudName) + "/auto/upload",
-          formData,
-          percent => setAudioProgressStage(progressId, "Uploading MP3 to Cloudinary...", 65 + percent * 0.35)
-        );
+        if(generation!==accountViewGeneration||isBlockedUser())return;
+        const request=unsignedCloudinaryRequest(settings,uploadFile,"audio");
+        const result=await uploadCloudinaryWithProgress(request.url,request.formData,percent=>{if(generation===accountViewGeneration)setAudioProgressStage(progressId,"Uploading MP3 to Cloudinary...",65+percent*.35);});
+        if(generation!==accountViewGeneration||isBlockedUser())return;
+        const uploadedUrl=verifiedCloudinaryUploadUrl(result,settings,"audio");
         setAudioProgressStage(progressId, "MP3 uploaded", 100);
-        setAudioLinkAt(index, result.secure_url);
-        if(audioFileNameInput) audioFileNameInput.value = result.original_filename || audioFileLabel(result.secure_url);
+        setAudioLinkAt(index, uploadedUrl);
+        if(audioFileNameInput) audioFileNameInput.value = result.original_filename || audioFileLabel(uploadedUrl);
         updateAudioSelectedText();
         saveComposerDraft();
         setAudioConvertSummary(report + " • Uploaded", "success");
         setComposerStatusMessage("MP3 converted and uploaded.", "success");
         hideUploadProgress(progressId, 900);
       }catch(error){
+        if(generation!==accountViewGeneration)return;
         console.error("Smart MP3 audio upload failed:", error);
         failUploadProgressRow(progressId, "Failed");
         hideUploadProgress(progressId, 2500);
