@@ -12,11 +12,24 @@ exports.postsCommand=onCall({region:'asia-southeast1',maxInstances:2,timeoutSeco
  if(!req.auth||req.auth.token.email_verified!==true)throw new HttpsError('unauthenticated','Verified login required');
  const now=Date.now();let denied;
  const ref=getDatabase(app).ref('/');
- await ref.get(); // Prime the local transaction cache; authorization is rechecked on every retry.
- const result=await ref.transaction(state=>{
-  try{denied=null;return apply(state,req.auth,req.data,now);}
-  catch(e){denied=e;return undefined;}
- },undefined,false);
- if(!result.committed){if(denied?.code)throw new HttpsError(denied.code,denied.message);throw new HttpsError('aborted','Operation not committed');}
- return {ok:true};
+ // A get() does not guarantee the transaction cache is populated. Keep a
+ // value listener attached until the transaction finishes.
+ let listener;
+ try{
+  await new Promise((resolve,reject)=>{
+   listener=ref.on('value',()=>resolve(),reject);
+  });
+  const result=await ref.transaction(state=>{
+   try{denied=null;return apply(state,req.auth,req.data,now);}
+   catch(e){
+    denied=e;
+    // An unchanged value permits a compare-and-retry if the local cache
+    // was stale. A rejected command must never mutate the state.
+    return state;
+   }
+  },undefined,false);
+  if(denied?.code)throw new HttpsError(denied.code,denied.message);
+  if(denied||!result.committed)throw new HttpsError('aborted','Operation not committed');
+  return {ok:true};
+ }finally{if(listener)ref.off('value',listener);}
 });
