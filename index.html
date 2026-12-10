@@ -7230,9 +7230,9 @@
       if(!USE_FIREBASE) return firebasePosts;
       if(searchPostsCache) return searchPostsCache;
       if(searchPostsCacheLoading) return searchPostsCacheLoading;
-      searchPostsCacheLoading = fb.get(fb.dbRef(db, 'sermonPosts'))
-        .then(snap => {
-          searchPostsCache = postListFromSnapshotValue(snap.val() || {});
+      searchPostsCacheLoading = readProtectedFeed()
+        .then(value => {
+          searchPostsCache = postListFromSnapshotValue(value);
           return searchPostsCache;
         })
         .catch(error => {
@@ -7933,8 +7933,8 @@
     async function loadSocialData(){
       if(!USE_FIREBASE || !currentUser) return;
       try{
-        const followsSnap = await fb.get(fb.dbRef(db, 'sermonFollows'));
-        const follows = followsSnap.val() || {};
+        const followsSnap = await fb.get(fb.dbRef(db, isAdmin() ? 'sermonFollows' : 'sermonFollows/' + currentUser.uid));
+        const follows = isAdmin() ? (followsSnap.val() || {}) : {[currentUser.uid]:followsSnap.val() || {}};
         followerCounts = Object.fromEntries(Object.entries(follows)
           .map(([targetUid, followers]) => [targetUid, Object.keys(followers || {}).length]));
         currentFollowing = Object.fromEntries(Object.entries(follows)
@@ -8260,7 +8260,56 @@
       return oldest ? {createdAt:oldest.createdAt, id:oldest.id} : null;
     }
 
+    // Feed projections are trusted-server materialized records. Never read the
+    // private sermonPosts collection as a regular user or a guest.
+    function protectedFeedPaths(user=currentUser){
+      if(isVerifiedAdmin(user)) return ["sermonPosts"];
+      if(!user) return ["publicPostContent"];
+      if(user.emailVerified !== true || isBlockedUser()) return [];
+      return ["publicPostContent", "userPostContent/" + user.uid];
+    }
+
+    function mergeProtectedFeed(values){
+      return Object.assign(Object.create(null), ...values.map(value => value || {}));
+    }
+
+    async function readProtectedFeed(){
+      const uid = currentUser?.uid || "";
+      const paths = protectedFeedPaths();
+      const values = await Promise.all(paths.map(path => fb.get(fb.dbRef(db,path)).then(snap => snap.val())));
+      if(uid !== (currentUser?.uid || "") || JSON.stringify(paths) !== JSON.stringify(protectedFeedPaths())){
+        throw new Error("Feed session changed");
+      }
+      return mergeProtectedFeed(values);
+    }
+
+    function watchProtectedFeed(onSnapshot,onError){
+      const paths = protectedFeedPaths();
+      const values = new Map();
+      const stops = [];
+      let active = true;
+      const stop = () => {active = false; stops.splice(0).forEach(unsubscribe => unsubscribe());};
+      if(!paths.length){ onSnapshot({val:()=>({})}); return stop; }
+      const sessionMatches = () => JSON.stringify(paths) === JSON.stringify(protectedFeedPaths());
+      paths.forEach(path => {
+        stops.push(fb.onValue(fb.dbRef(db,path),snap => {
+          if(!active || !sessionMatches()) return;
+          values.set(path,snap.val());
+          if(values.size === paths.length){
+            const merged = mergeProtectedFeed(paths.map(key=>values.get(key)));
+            onSnapshot({val:()=>merged});
+          }
+        },error=>{
+          if(!active) return;
+          stop();
+          onError(error);
+        }));
+      });
+      return stop;
+    }
+
     function limitedPostsQuery(limit=FIREBASE_POST_PAGE_SIZE, beforeCursor=null){
+      if(!isAdmin()) throw new Error("Legacy pagination is administrator-only");
       const postsRef = fb.dbRef(db, 'sermonPosts');
       if(!fb.query || !fb.orderByChild || !fb.limitToLast) return postsRef;
       if(beforeCursor && !fb.endBefore) throw new Error("Firebase cursor query is unavailable");
@@ -8279,7 +8328,7 @@
     }
 
     async function loadOlderFirebasePosts(){
-      if(!USE_FIREBASE || firebaseLoadingOlderPosts || !firebaseHasOlderPosts || !firebaseOlderCursor) return false;
+      if(!USE_FIREBASE || !isAdmin() || firebaseLoadingOlderPosts || !firebaseHasOlderPosts || !firebaseOlderCursor) return false;
       firebaseLoadingOlderPosts = true;
       const beforeCursor = firebaseOlderCursor;
       try{
@@ -8362,7 +8411,8 @@
     }
 
     function watchPostsSnapshot(ref, fullFeed=false){
-      return fb.onValue(ref, snap => {
+      // All callers use the same access-aware reader; ref is legacy pagination metadata.
+      return watchProtectedFeed(snap => {
         try{
           applyPostsSnapshot(snap.val() || {}, fullFeed);
           renderRoleUI();
@@ -8463,6 +8513,7 @@
         applyAppSettings(snap.val() || {});
       }, error => console.warn("Could not watch app settings:", error));
 
+      if(isAdmin()){
       followsUnsubscribe = fb.onValue(fb.dbRef(db, 'sermonFollows'), snap => {
         applyFollowsSnapshot(snap.val() || {});
       }, error => console.warn("Could not watch follows:", error));
@@ -8488,6 +8539,7 @@
         updatePostCounterUI(visiblePosts());
       }, error => console.warn("Could not watch share counts:", error));
 
+      } // Private aggregate listeners require administrator access.
       onlineUsersUnsubscribe = fb.onValue(fb.dbRef(db, 'sermonPresence'), snap => {
         applyOnlineUsersSnapshot(snap.val() || {});
       }, error => console.warn("Could not watch online users:", error));
@@ -9321,34 +9373,14 @@
       ]).finally(() => clearTimeout(timer));
     }
 
-    // A read-only HTTP fallback avoids an RTDB WebSocket that is stalled in
-    // this tab. Firebase Auth's current user's ID token is used for rules.
+    // Recovery uses the same rule-enforced SDK reader, never an anonymous
+    // REST request to the private collection or an ID token in a URL.
     async function fetchPostsByRest(timeoutMs=8000){
-      // /sermonPosts is publicly readable in the shared rules. Avoid a
-      // stalled Firebase Auth token call unless public reads are denied.
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(),timeoutMs);
-      try{
-        const url = new URL(firebaseConfig.databaseURL.replace(/\/$/,"") + "/sermonPosts.json");
-        const request = () => fetch(url.toString(),{method:"GET",cache:"no-store",signal:controller.signal});
-        let response = await request();
-        if(response.status === 401 || response.status === 403){
-          const user = auth?.currentUser;
-          if(!user) throw new Error("Authenticated access required");
-          const token = await Promise.race([
-            user.getIdToken(),
-            new Promise((_,reject)=>setTimeout(()=>reject(new Error("Token read timed out")),3500))
-          ]);
-          url.searchParams.set("auth",token);
-          response = await request();
-        }
-        if(!response.ok) throw new Error("HTTPS post read failed with " + response.status);
-        const data = await response.json();
-        if(data && typeof data === "object" && data.error) throw new Error("Firebase REST rejected read");
-        return data || {};
-      }finally{
-        clearTimeout(timer);
-      }
+      let timer;
+      return Promise.race([
+        readProtectedFeed(),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("Feed read timed out")),timeoutMs);})
+      ]).finally(()=>clearTimeout(timer));
     }
 
     function updateConnectionState(isOnline, fromEvent=false){
@@ -10756,8 +10788,7 @@
       // Direct full-feed read matches the older app and does not require
       // a Firebase '.indexOn' rule for createdAt pagination.
       try{
-        const snap = await firebaseGetWithTimeout(fb.dbRef(db, 'sermonPosts'), 6500, "Posts read");
-        val = snap.val() || {};
+        val = await readProtectedFeed();
       }catch(error){
         if(isStale()) return false;
         if(sharedLink) throw error;
@@ -10788,8 +10819,8 @@
       if(sharedLink && !linkedPost && !currentUser) renderAuthGate();
       if(currentUser) recordSharedLinkClick();
 
-      if(currentUser){
-        // Background hydrate likes + seen without delaying the feed.
+      if(isAdmin()){
+        // Private aggregate reads are administrator-only.
         Promise.all([
           fb.get(fb.dbRef(db, 'sermonPostLikes')).then(likeSnap => {
             const likeVal = likeSnap.val() || {};
